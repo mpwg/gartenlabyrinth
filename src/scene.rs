@@ -2,6 +2,8 @@
 use bytemuck::{Pod, Zeroable};
 use garden::Game;
 pub mod brook;
+mod butterflies;
+mod gait;
 pub mod planting;
 use glam::{
     Vec3,
@@ -86,6 +88,7 @@ pub struct Camera {
 pub struct Frame {
     pub camera: Camera,
     pub groups: BTreeMap<String, Vec<Instance>>,
+    pub(crate) poses: BTreeMap<String, Vec<gait::Pose>>,
 }
 
 use garden::Tile;
@@ -407,10 +410,12 @@ impl Scene {
                 &i.kind
             };
             let size = self.planting.animal_scales.get(name).copied().unwrap_or(1.);
-            f.put(name, location, size, yaw, 1., b);
-            if self.planting.animal_scales.contains_key(name) {
-                f.put("contact", location, size * 1.07, yaw, 0.72, b);
+            if let Some(travel) = i.travel() {
+                let pose = gait::Pose::new(name, i, travel, g.elapsed, self.cell / size);
+                pose.place(&mut f, name, location, size, b);
+                continue;
             }
+            f.put(name, location, size, yaw, 1., b);
             if matches!(name, "oak" | "willow") {
                 for k in 0..15 {
                     let a = k as f32 * 2.4;
@@ -466,6 +471,7 @@ impl Scene {
                 )
             }
         }
+        butterflies::flutter(&mut f, g, self, profile);
         self.illuminate(&mut f, eye);
         f
     }

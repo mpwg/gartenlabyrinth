@@ -109,9 +109,9 @@ struct Point {
     glow: f32,
     surface: [f32; 3],
 }
-fn points(mesh: &topiary::Mesh, name: &str, access: &[f32]) -> Vec<Point> {
-    assert_eq!(access.len(), mesh.vertices.len());
-    mesh.vertices
+fn points(vertices: &[topiary::Vertex], name: &str, access: &[f32]) -> Vec<Point> {
+    assert_eq!(access.len(), vertices.len());
+    vertices
         .iter()
         .zip(access)
         .map(|(v, light)| Point {
@@ -346,6 +346,7 @@ struct Renderer {
     light_fx: Pass,
     targets: Targets,
     instances: Stream,
+    actors: Stream,
     ui: Compositor,
 }
 impl Renderer {
@@ -379,10 +380,15 @@ impl Renderer {
             let mesh = library
                 .mesh(&name, 0.)
                 .ok_or_else(|| format!("Modell fehlt: {name}"))?;
-            let animated = scene.animations.contains(&name);
+            let animated = scene.animations.contains(&name)
+                || scene.planting.animal_scales.contains_key(&name);
             let access = occlusion::accessibility(&mesh);
-            let mut model =
-                Geometry::new(d, &points(&mesh, &name, &access), &mesh.indices, animated);
+            let mut model = Geometry::new(
+                d,
+                &points(&mesh.vertices, &name, &access),
+                &mesh.indices,
+                animated,
+            );
             if animated {
                 model.accessibility = access;
             }
@@ -491,6 +497,7 @@ impl Renderer {
             garden,
             targets,
             instances: Stream::default(),
+            actors: Stream::default(),
             ui,
         })
     }
@@ -500,26 +507,48 @@ impl Renderer {
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(&frame.camera));
         let mut records: Vec<Placement> = Vec::new();
         let mut batches = Vec::new();
-        let pose = (frame.camera.eye[3] * 24.) as u32;
+        let mut moving = Vec::new();
+        let pose = (frame.camera.eye[3] * 60.).round() as u32;
         for (name, group) in frame.groups {
             let model = self
                 .geometry
                 .get_mut(&name)
                 .ok_or_else(|| format!("Modell fehlt: {name}"))?;
+            if let Some(poses) = frame.poses.get(&name) {
+                // Both passes use the same individually posed vertices. Index
+                // buffers and the baked ambient occlusion are shared by species.
+                assert_eq!(poses.len(), group.len());
+                for (pose, instance) in poses.iter().zip(group) {
+                    let start = records.len() as u32;
+                    let eye = glam::Vec3::from_slice(&frame.camera.eye);
+                    let near = glam::Vec3::from(instance.point).distance(eye)
+                        < self.scene.cell * self.scene.profiles[self.profile].detail as f32;
+                    let base = (near || pose.moving()).then(|| {
+                        let offset = moving.len() as i32;
+                        let verts = pose.vertices(&self.library, &name);
+                        moving.extend(points(&verts, &name, &model.accessibility));
+                        offset
+                    });
+                    records.push(instance);
+                    batches.push((name.clone(), start..start + 1, base));
+                }
+                continue;
+            }
             if model.pose.is_some_and(|p| p != pose) {
                 let mesh = self.library.mesh(&name, frame.camera.eye[3]).unwrap();
                 ctx.queue.write_buffer(
                     &model.vertices,
                     0,
-                    bytemuck::cast_slice(&points(&mesh, &name, &model.accessibility)),
+                    bytemuck::cast_slice(&points(&mesh.vertices, &name, &model.accessibility)),
                 );
                 model.pose = Some(pose);
             }
             let start = records.len() as u32;
             records.extend(group);
-            batches.push((name, start..records.len() as u32));
+            batches.push((name, start..records.len() as u32, None));
         }
         let instance_data = self.instances.upload(ctx, &records);
+        let actors = (!moving.is_empty()).then(|| self.actors.upload(ctx, &moving));
         let t = &self.targets;
         for shadow in [true, false] {
             let color = attachment(
@@ -551,28 +580,36 @@ impl Renderer {
                 self.garden.set(&mut pass)
             }
             pass.set_vertex_buffer(1, instance_data.slice(..));
-            let draw = |pass: &mut RenderPass, name: &str, range: std::ops::Range<u32>| {
+            let draw = |pass: &mut RenderPass,
+                        name: &str,
+                        range: std::ops::Range<u32>,
+                        base: Option<i32>| {
                 let g = &self.geometry[name];
-                pass.set_vertex_buffer(0, g.vertices.slice(..));
+                let vertices = if base.is_some() {
+                    actors.unwrap()
+                } else {
+                    &g.vertices
+                };
+                pass.set_vertex_buffer(0, vertices.slice(..));
                 pass.set_index_buffer(g.indices.slice(..), IndexFormat::Uint32);
-                pass.draw_indexed(0..g.count, 0, range);
+                pass.draw_indexed(0..g.count, base.unwrap_or(0), range);
             };
-            for (name, range) in &batches {
+            for (name, range, base) in &batches {
                 if matches!(name.as_str(), "contact" | "spangle") {
                     continue;
                 }
                 if shadow && matches!(name.as_str(), "path" | "pebble" | "spore" | "brook") {
                     continue;
                 }
-                draw(&mut pass, name, range.clone());
+                draw(&mut pass, name, range.clone(), *base);
             }
             if !shadow {
                 self.sky.set(&mut pass);
                 pass.draw(0..3, 0..1);
                 self.light_fx.set(&mut pass);
-                for (name, range) in &batches {
+                for (name, range, base) in &batches {
                     if matches!(name.as_str(), "contact" | "spangle") {
-                        draw(&mut pass, name, range.clone());
+                        draw(&mut pass, name, range.clone(), *base);
                     }
                 }
             }
@@ -1000,7 +1037,7 @@ fn sculpted_flowers_leaves_and_glowing_caps_have_their_own_materials() {
     ] {
         let mesh = library.mesh(name, 0.).unwrap();
         assert!(
-            points(&mesh, name, &vec![1.; mesh.vertices.len()])
+            points(&mesh.vertices, name, &vec![1.; mesh.vertices.len()])
                 .iter()
                 .all(|p| p.surface[2] == kind),
             "{name}"
@@ -1022,7 +1059,7 @@ fn occlusion_shades_the_same_vertices_in_each_pose_and_preserves_glints() {
     let access = vec![0.75; mesh.vertices.len()];
     for time in [0., 1.3] {
         let pose = lib.mesh("fox", time).unwrap();
-        let painted = points(&pose, "fox", &access);
+        let painted = points(&pose.vertices, "fox", &access);
         assert_eq!(painted.len(), mesh.vertices.len());
         for (p, v) in painted.iter().zip(pose.vertices) {
             assert_eq!(p.color, v.color.map(|c| c * 0.75));

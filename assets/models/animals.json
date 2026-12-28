@@ -163,7 +163,7 @@
       {"use":"faunaHead","at":[0,3.554,-2.082],"size":[0.784,1.312,0.628],"turn":[-18,0,180],"paint":"faunaCream"},
       {"use":"faunaHead","at":[0,3.575,-2.36],"size":[0.629,1.254,0.463],"turn":[-16,0,180],"paint":"faunaMilk"},
       {"use":"foxHead","bone":"head","at":[0,5.104,-2.209],"turn":[14,0,-11],"motion":{"period":4.17,"wave":[5,16,-7],"phase":0}},
-      {"use":"foxTail","bone":"tail","at":[0,3.465,1.866],"turn":[122,32,0],"motion":{"period":3.2,"wave":[5,-4,9],"phase":0}},
+      {"use":"foxTail","bone":"tail","at":[0,3.465,1.866],"turn":[102,19,0],"motion":{"period":3.2,"wave":[5,-4,9],"phase":0}},
       {"use":"foxPaw","bone":"leg","at":[-0.59,2.8,-1.3]},
       {"use":"foxPaw","bone":"leg","at":[0.59,2.8,-1.3]},
       {"use":"faunaOrb","at":[-0.68,2.72,1.38],"size":[0.632,1.348,0.922],"paint":"faunaRusset","repeat":{"count":2,"step":[1.36,0,0]}},

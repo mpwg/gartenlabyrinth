@@ -1,7 +1,7 @@
 {
   "license":"AGPL-3.0-or-later",
   "version":1,"units":"m","seed":42508892,
-  "scenes":["garden.json","animals.json","tools.json","landmarks.json","paradise.json","cottages.json"],
+  "scenes":["garden.json","animals.json","tools.json","landmarks.json","paradise.json","cottages.json","butterflies.json"],
   "paints":{
     "buttermilk":["673623","c78449","ffcb7c","fff3cd","ffefbd","d79257","733730"],
     "mulberryTile":["e85132","ff9255","e44659","bc1e55","831655","501f52","451b40"],
