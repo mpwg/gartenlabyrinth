@@ -101,8 +101,8 @@
       {"use":"canopy","at":[0,4.06,-1.867],"paint":"myrtle","repeat":{"count":7,"spin":[0,51.43,0],"spread":[0.32,0.374,0.311],"vary":0.239}},
       {"use":"canopy","at":[0,5.46,-1.13],"size":[1.233,1.24,1.251],"paint":"mint","repeat":{"count":5,"spin":[0,72,0],"spread":[0.32,0.374,0.311],"vary":0.181}},
       {"use":"canopy","at":[0,6.414,0],"size":[1.43,1.63,1.47],"paint":"linden"},
-      {"use":"lobe","at":[0,1.38,-0.297],"size":[0.237,0.33,0.162],"paint":"wood"},
-      {"use":"lobe","at":[0,1.38,-0.334],"size":[0.189,0.27,0.151],"paint":"black"},
+      {"use":"lobe","at":[0,0.95,-0.396],"size":[0.237,0.33,0.162],"paint":"wood"},
+      {"use":"lobe","at":[0,0.95,-0.433],"size":[0.189,0.27,0.151],"paint":"black"},
       {"use":"oakFruit","at":[0,3.029,-1.662],"size":[0.227,0.226,0.229],"repeat":{"count":4,"spin":[0,90,0],"spread":[0.337,0.134,0.247],"tilt":[15,19,21]}}
     ],
     "willow":[
