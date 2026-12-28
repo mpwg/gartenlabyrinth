@@ -10,6 +10,7 @@ use topiary::Library;
 use wgpu::{util::DeviceExt, *};
 use winit::window::Window;
 mod pipeline;
+mod textures;
 use pipeline::*;
 const DEPTH: TextureFormat = TextureFormat::Depth24Plus;
 const COLOR: TextureFormat = TextureFormat::Rgba8Unorm;

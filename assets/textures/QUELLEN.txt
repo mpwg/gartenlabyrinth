@@ -1,0 +1,7 @@
+Für Gartenlabyrinth mit OpenAI ImageGen erstellt. Die Original-PNGs werden
+beim Laden in Mipmaps umgerechnet, die Deckung bleibt dabei berücksichtigt.
+
+boxwood.png    Immergrüne Hecke mit jungen Trieben
+path.png       Sandgebundener Kiesweg
+botany.png     Laubsprossen, Kletterrosen, Hortensien und Farne
+canopy.png     Sonnenbeschienene Lindenäste
