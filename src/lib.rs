@@ -2,3 +2,5 @@
 mod controls;
 mod scene;
 mod session;
+mod ui;
+mod audio;
