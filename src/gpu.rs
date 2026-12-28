@@ -9,6 +9,7 @@ use std::{collections::BTreeMap, mem::size_of, sync::Arc};
 use topiary::Library;
 use wgpu::{util::DeviceExt, *};
 use winit::window::Window;
+mod occlusion;
 mod pipeline;
 mod textures;
 use pipeline::*;
@@ -108,13 +109,15 @@ struct Point {
     glow: f32,
     surface: [f32; 3],
 }
-fn points(mesh: &topiary::Mesh, name: &str) -> Vec<Point> {
+fn points(mesh: &topiary::Mesh, name: &str, access: &[f32]) -> Vec<Point> {
+    assert_eq!(access.len(), mesh.vertices.len());
     mesh.vertices
         .iter()
-        .map(|v| Point {
+        .zip(access)
+        .map(|(v, light)| Point {
             position: v.position,
             normal: v.normal,
-            color: v.color,
+            color: v.color.map(|c| c * light),
             glow: v.glow,
             surface: [
                 0.,
@@ -139,6 +142,7 @@ struct Geometry {
     indices: Buffer,
     count: u32,
     pose: Option<u32>,
+    accessibility: Vec<f32>,
 }
 impl Geometry {
     fn new(d: &Device, verts: &[Point], indices: &[u32], animated: bool) -> Self {
@@ -157,6 +161,7 @@ impl Geometry {
             indices: make(bytemuck::cast_slice(indices), BufferUsages::INDEX),
             count: indices.len() as u32,
             pose: animated.then_some(0),
+            accessibility: Vec::new(),
         }
     }
 }
@@ -374,12 +379,13 @@ impl Renderer {
             let mesh = library
                 .mesh(&name, 0.)
                 .ok_or_else(|| format!("Modell fehlt: {name}"))?;
-            let model = Geometry::new(
-                d,
-                &points(&mesh, &name),
-                &mesh.indices,
-                scene.animations.contains(&name),
-            );
+            let animated = scene.animations.contains(&name);
+            let access = occlusion::accessibility(&mesh);
+            let mut model =
+                Geometry::new(d, &points(&mesh, &name, &access), &mesh.indices, animated);
+            if animated {
+                model.accessibility = access;
+            }
             geometry.insert(name, model);
         }
         for shape in &scene.planting.sprays {
@@ -503,7 +509,7 @@ impl Renderer {
                 ctx.queue.write_buffer(
                     &model.vertices,
                     0,
-                    bytemuck::cast_slice(&points(&mesh, &name)),
+                    bytemuck::cast_slice(&points(&mesh, &name, &model.accessibility)),
                 );
                 model.pose = Some(pose);
             }
@@ -992,8 +998,33 @@ fn sculpted_flowers_leaves_and_glowing_caps_have_their_own_materials() {
     ] {
         let mesh = library.mesh(name, 0.).unwrap();
         assert!(
-            points(&mesh, name).iter().all(|p| p.surface[2] == kind),
+            points(&mesh, name, &vec![1.; mesh.vertices.len()])
+                .iter()
+                .all(|p| p.surface[2] == kind),
             "{name}"
         );
+    }
+}
+#[test]
+fn occlusion_shades_the_same_vertices_in_each_pose_and_preserves_glints() {
+    let lib = topiary::Library::load(|path| {
+        std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("assets")
+                .join(path),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .unwrap();
+    let mesh = lib.mesh("fox", 0.).unwrap();
+    let access = vec![0.75; mesh.vertices.len()];
+    for time in [0., 1.3] {
+        let pose = lib.mesh("fox", time).unwrap();
+        let painted = points(&pose, "fox", &access);
+        assert_eq!(painted.len(), mesh.vertices.len());
+        for (p, v) in painted.iter().zip(pose.vertices) {
+            assert_eq!(p.color, v.color.map(|c| c * 0.75));
+            assert_eq!(p.glow, v.glow);
+        }
     }
 }
