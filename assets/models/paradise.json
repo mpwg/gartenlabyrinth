@@ -146,6 +146,51 @@
       {"use":"tine","paint":"gold","at":[0.037,0.785,0],"size":[0.165,0.212,0.2],"turn":[0,0,-14]},
       {"use":"oval","paint":"gold","at":[0.15,0.975,0],"size":[0.074,0.039,0.079]},
       {"use":"oval","paint":"amber","at":[0.032,0.788,0],"size":[0.047,0.042,0.044]}
+    ],
+    "damask":[
+      {"use":"laurelLeaf","paint":"holly","at":[0,-0.071,0],"size":[0.051,0.157,0.028],"turn":[-98,18,4],"repeat":{"count":4,"spin":[0,90,0],"tilt":[3,18,7],"vary":0.055,"shade":0.1}},
+      {"use":"lobe","paint":"ruby","at":[0,-0.045,0],"size":[0.132,0.037,0.13]},
+      {"use":"silkPetal","paint":"coralSilk","at":[0,0.051,0],"size":[0.0186,0.051,0.014],"turn":[-1.5,17,9],"glow":0.16},
+      {"use":"silkPetal","paint":"gallica","at":[0,0.0332,0],"size":[0.0258,0.0686,0.0202],"turn":[1.43,141,12.9],"glow":0.16},
+      {"use":"silkPetal","paint":"gallica","at":[0,0.0235,0],"size":[0.033,0.0778,0.0263],"turn":[-0.22,257.11,7.23],"glow":0.16},
+      {"use":"silkPetal","paint":"coralSilk","at":[0,0.0155,0],"size":[0.0368,0.0849,0.0325],"turn":[-3.87,5.81,5.91],"glow":0.16},
+      {"use":"silkPetal","paint":"gallica","at":[0,0.0085,0],"size":[0.0413,0.0907,0.0387],"turn":[-3.82,107.58,12.17],"glow":0.16},
+      {"use":"silkPetal","paint":"gallica","at":[0,0.0021,0],"size":[0.0466,0.0955,0.0449],"turn":[-0.15,202.89,10.65],"glow":0.16},
+      {"use":"silkPetal","paint":"coralSilk","at":[0,-0.0039,0],"size":[0.048,0.0996,0.051],"turn":[1.41,292.2,5.08],"glow":0.16},
+      {"use":"silkPetal","paint":"gallica","at":[0,-0.0095,0],"size":[0.0551,0.1029,0.0572],"turn":[-1.58,15.96,9.13],"glow":0.16},
+      {"use":"silkPetal","paint":"gallica","at":[0,-0.0148,0],"size":[0.055,0.1056,0.0634],"turn":[-4.44,94.61,12.86],"glow":0.16},
+      {"use":"silkPetal","paint":"coralSilk","at":[0,-0.0199,0],"size":[0.0617,0.1076,0.0696],"turn":[-2.71,168.57,7.11],"glow":0.16},
+      {"use":"silkPetal","paint":"gallica","at":[0,-0.0247,0],"size":[0.0629,0.1092,0.0757],"turn":[0.91,238.27,6],"glow":0.16},
+      {"use":"silkPetal","paint":"gallica","at":[0,-0.0294,0],"size":[0.0665,0.1101,0.0819],"turn":[0.77,304.1,12.25],"glow":0.16},
+      {"use":"silkPetal","paint":"coralSilk","at":[0,-0.034,0],"size":[0.0713,0.1106,0.0881],"turn":[-2.92,6.47,10.53],"glow":0.16},
+      {"use":"silkPetal","paint":"gallica","at":[0,-0.0384,0],"size":[0.0708,0.1106,0.0943],"turn":[-4.39,65.75,5.05],"glow":0.16},
+      {"use":"silkPetal","paint":"gallica","at":[0,-0.0426,0],"size":[0.0787,0.1102,0.1004],"turn":[-1.35,122.32,9.27],"glow":0.16},
+      {"use":"silkPetal","paint":"coralSilk","at":[0,-0.0468,0],"size":[0.0764,0.1092,0.1066],"turn":[1.46,176.52,12.83],"glow":0.16},
+      {"use":"silkPetal","paint":"gallica","at":[0,-0.0508,0],"size":[0.0839,0.1078,0.1128],"turn":[-0.36,228.71,6.99],"glow":0.16},
+      {"use":"silkPetal","paint":"gallica","at":[0,-0.0548,0],"size":[0.0838,0.106,0.119],"turn":[-3.96,279.2,6.09],"glow":0.16},
+      {"use":"silkPetal","paint":"coralSilk","at":[0,-0.0587,0],"size":[0.0873,0.1037,0.1251],"turn":[-3.72,328.3,12.33],"glow":0.16},
+      {"use":"silkPetal","paint":"gallica","at":[0,-0.0625,0],"size":[0.092,0.101,0.1313],"turn":[-0.02,16.3,10.4],"glow":0.16},
+      {"use":"silkPetal","paint":"gallica","at":[0,-0.0662,0],"size":[0.0903,0.0979,0.1375],"turn":[1.37,63.47,5.03],"glow":0.16},
+      {"use":"silkPetal","paint":"coralSilk","at":[0,-0.0699,0],"size":[0.099,0.0943,0.1436],"turn":[-1.73,110.06,9.4],"glow":0.16},
+      {"use":"silkPetal","paint":"gallica","at":[0,-0.0735,0],"size":[0.0951,0.0904,0.1498],"turn":[-4.47,156.28,12.78],"glow":0.16},
+      {"use":"silkPetal","paint":"gallica","at":[0,-0.077,0],"size":[0.1036,0.086,0.156],"turn":[-2.57,202.33,6.88],"glow":0.16},
+      {"use":"berry","paint":"ruby","at":[0,0.025,0],"size":[0.022,0.059,0.022]}
+    ],
+    "hydrangeaFloret":[
+      {"use":"floret","size":[0.033,0.056,0.019],"turn":[-78,21,-4],"glow":0.19,"repeat":{"count":4,"spin":[0,90,0],"tilt":[10,5,8],"vary":0.12,"shade":0.09}},
+      {"use":"bud","paint":"pearl","at":[0,0.008,0],"size":[0.007,0.012,0.007],"glow":0.22}
+    ],
+    "blueCluster":[
+      {"use":"laurelLeaf","paint":"holly","at":[0,-0.071,0],"size":[0.072,0.207,0.039],"turn":[-92,34,-8],"repeat":{"count":4,"spin":[0,90,0],"tilt":[5,22,10],"vary":0.073,"shade":0.11}},
+      {"use":"lobe","paint":"hydrangea","at":[0,0.006,0],"size":[0.166,0.098,0.166]},
+      {"use":"hydrangeaFloret","paint":"cornflower","at":[0,0.03,0.146],"size":[1.06,1.06,1.06],"turn":[45,2,0],"repeat":{"count":12,"spin":[0,30,0],"tilt":[4,8,4],"spread":[0.003,0.005,0.004],"vary":0.12,"shade":0.13}},
+      {"use":"hydrangeaFloret","paint":"delphinium","at":[0,0.086,0.084],"size":[1.08,1.08,1.08],"turn":[29,7,0],"repeat":{"count":7,"spin":[0,51.42857,0],"tilt":[5,9,7],"spread":[0.005,0.004,0.004],"vary":0.12,"shade":0.12}},
+      {"use":"hydrangeaFloret","paint":"cornflower","at":[0,0.118,0],"turn":[4,21,6]},
+      {"use":"twig","paint":"delphinium","at":[0,0.09,0],"size":[0.008,0.03,0.008]}
+    ],
+    "bayLeaf":[
+      {"use":"laurelLeaf","glow":0.03},
+      {"use":"laurelVein","paint":"midrib","glow":0.08}
     ]
   },
   "models":{
@@ -187,6 +232,32 @@
       {"use":"roseSprig","at":[-0.021,0.18,0.015],"size":[0.84,0.84,0.84],"turn":[-19,23,21]},
       {"use":"roseSprig","at":[-0.009,0.38,0.015],"size":[0.66,0.66,0.66],"turn":[15,35,-36]},
       {"use":"climbingRose","paint":"pink","at":[-0.041,0.36,-0.043],"size":[0.57,0.57,0.57],"turn":[-58,12,10]}
+    ],
+    "briar":[
+      {"use":"damask","turn":[90,0,0],"size":[1.09,0.94,1.09]}
+    ],
+    "lacecap":[
+      {"use":"blueCluster","turn":[90,0,0]}
+    ],
+    "laurel":[
+      {"use":"twig","paint":"yew","at":[0,-0.248,-0.111],"size":[0.009,0.3851,0.009],"turn":[24.57,0,-2.08]},
+      {"use":"twig","paint":"yew","at":[0.003,-0.151,-0.067],"size":[0.006,0.2119,0.006],"turn":[24.66,0,50.7]},
+      {"use":"twig","paint":"holly","at":[0.003,-0.098,-0.042],"size":[0.006,0.2115,0.006],"turn":[31.73,0,-43.27]},
+      {"use":"twig","paint":"holly","at":[0.009,-0.019,-0.008],"size":[0.005,0.1703,0.005],"turn":[25.31,0,33.09]},
+      {"use":"bayLeaf","paint":"holly","at":[-0.153,-0.035,-0.014],"size":[0.06,0.133,0.05],"turn":[30,-18,62]},
+      {"use":"bayLeaf","paint":"holly","at":[-0.126,-0.055,-0.023],"size":[0.048,0.152,0.05],"turn":[13,-16,11]},
+      {"use":"bayLeaf","paint":"juniper","at":[-0.074,-0.094,-0.042],"size":[0.059,0.165,0.044],"turn":[45,-23,108]},
+      {"use":"bayLeaf","paint":"holly","at":[0.143,0.029,0.036],"size":[0.061,0.144,0.052],"turn":[28,11,-66]},
+      {"use":"bayLeaf","paint":"chartreuse","at":[0.118,0.007,0.021],"size":[0.044,0.157,0.052],"turn":[22,14,-16]},
+      {"use":"bayLeaf","paint":"holly","at":[0.068,-0.04,-0.006],"size":[0.064,0.164,0.063],"turn":[27,19,-102]},
+      {"use":"bayLeaf","paint":"holly","at":[-0.079,0.103,0.049],"size":[0.046,0.149,0.054],"turn":[29,-18,32]},
+      {"use":"bayLeaf","paint":"chartreuse","at":[-0.039,0.049,0.023],"size":[0.055,0.155,0.05],"turn":[39,4,54]},
+      {"use":"bayLeaf","paint":"holly","at":[0.01,0.087,0.042],"size":[0.055,0.16,0.046],"turn":[18,-8,-7]},
+      {"use":"bayLeaf","paint":"chartreuse","at":[0.012,0.069,0.034],"size":[0.051,0.15,0.062],"turn":[29,7,-46]},
+      {"use":"bayLeaf","paint":"holly","at":[0.005,-0.116,-0.052],"size":[0.066,0.181,0.076],"turn":[49,-9,-33]},
+      {"use":"bayLeaf","paint":"holly","at":[0.006,-0.074,-0.031],"size":[0.056,0.145,0.063],"turn":[44,2,23]},
+      {"use":"bayLeaf","paint":"mint","at":[0.003,-0.17,-0.076],"size":[0.062,0.193,0.067],"turn":[13,28,-74]},
+      {"use":"bayLeaf","paint":"holly","at":[0,-0.185,-0.082],"size":[0.063,0.174,0.071],"turn":[24,-28,43]}
     ]
   }
 }

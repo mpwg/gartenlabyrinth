@@ -79,3 +79,52 @@ fn ground_cover_fits_the_verge_and_daisy_budget() {
         assert!((1.9..2.7).contains(&span), "scatter spans {span} m");
     }
 }
+
+#[test]
+fn hedge_flowers_show_petals_in_front_of_their_leaves() {
+    let library = garden();
+    for (name, diameter, hue) in [("briar", 0.32, 0), ("lacecap", 0.4, 2)] {
+        let mesh = library
+            .mesh(name, 0.)
+            .unwrap_or_else(|| panic!("missing {name}"));
+        let (min, max) = bounds(&mesh);
+        assert!(min.z < -0.035 && max.z > 0.055, "{name}: {min}..{max}");
+        for axis in [0, 1] {
+            assert!((max[axis] + min[axis]).abs() < 0.09, "{name} off centre");
+            let span = max[axis] - min[axis];
+            assert!((span - diameter).abs() < 0.06, "{name} spans {span} m");
+        }
+        assert!(
+            mesh.vertices.iter().any(|v| {
+                let [r, g, b] = v.color;
+                v.position[2] < 0. && g > r && g > b
+            }),
+            "{name} lacks foliage behind the bloom"
+        );
+        assert!(
+            mesh.vertices
+                .iter()
+                .any(|v| { v.position[2] > 0.05 && v.color[hue] > v.color[1] + 0.15 }),
+            "{name} lacks coloured petals towards +Z"
+        );
+    }
+}
+
+#[test]
+fn laurel_reaches_up_and_out_from_the_hedge() {
+    let mesh = garden().mesh("laurel", 0.).expect("missing laurel");
+    let (min, max) = bounds(&mesh);
+    let span = max - min;
+    assert!(
+        (0.47..0.64).contains(&span.x) && (0.42..0.57).contains(&span.y),
+        "{span}"
+    );
+    assert!((min + max).abs().max_element() < 0.13, "{min}..{max}");
+    assert!(min.z < -0.05 && max.z > 0.08 && span.z > 0.18);
+    let top = mesh
+        .vertices
+        .iter()
+        .find(|v| v.position[1] == max.y)
+        .unwrap();
+    assert!(top.position[2] > 0.);
+}

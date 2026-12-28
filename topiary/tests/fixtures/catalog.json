@@ -1,5 +1,7 @@
 {
   "budgets":[
+    [1600,["briar","lacecap"]],
+    [500,["laurel"]],
     [22000,["rose_arch"]],
     [6000,["giant_cap","garden_lamp"]],
     [850,["petals","daisies","mossrock"]],
