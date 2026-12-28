@@ -48,13 +48,28 @@ GARTEN_CAPTURE=target GARTEN_SEED=7 cargo +stable test --locked --lib gpu::tests
 cargo +stable test --locked --release --target aarch64-apple-darwin --lib benchmark_moving -- --ignored --nocapture
 ```
 
-Die Bildprüfung schreibt `target/menu.png` und `target/game.png`. Mit `GARTEN_SEED=1` siehst du den Fuchs zwischen Hortensien, mit `GARTEN_SEED=87 GARTEN_TILT=6` die Lamellen im Pilzgarten. Für eine Nahansicht der Rosen verwende `GARTEN_SEED=2 GARTEN_STEPS=26 GARTEN_TURN=35 GARTEN_TILT=-4`. Der Test geht zuerst in Schritten von 1/60 Sekunde vorwärts und dreht anschließend den Blick um die angegebenen Winkel in Grad.
+Die Bildprüfung schreibt `target/menu.png` und `target/game.png`. Mit `GARTEN_SEED=1` siehst du den Fuchs am Bach, mit `GARTEN_SEED=87 GARTEN_TILT=6` die Lamellen im Pilzgarten. Vor der Aufnahme wartet der Test optional `GARTEN_WAIT` Schritte, geht `GARTEN_STEPS` Schritte vorwärts und dreht den Blick mit `GARTEN_TURN` und `GARTEN_TILT` um die angegebenen Winkel in Grad. Ein Schritt dauert 1/60 Sekunde.
+
+Für eine kurze Aufnahme vom Anlaufen des Fuchses kannst du die Bildfolge mit FFmpeg in ein Video umwandeln.
+
+```sh
+GARTEN_CAPTURE=target GARTEN_SEED=2 GARTEN_TILT=-4 GARTEN_FRAMES=168 GARTEN_FOLLOW=94 \
+  cargo +stable test --locked --release --target aarch64-apple-darwin --lib gpu::tests -- --ignored
+ffmpeg -f rawvideo -pixel_format rgba -video_size 1280x800 -framerate 60 -i target/game.rgba \
+  -c:v libx264 -pix_fmt yuv420p -movflags +faststart target/fuchs.mp4
+```
+
+Die Kamera geht ab Bild 94 vorwärts. Ohne `GARTEN_FOLLOW` bleibt sie stehen. Die Rohdatei belegt rund 656 MiB bei 168 Bildern. Der Test begrenzt die Aufnahme auf 600 Bilder. Weitere Startwerte für `GARTEN_SEED` sind 7 für den Hasen, 6 für das Rotkehlchen, 25 für den Frosch, 0 für das Eichhörnchen und 19 für den Hirsch.
 
 Der Metal-Test rendert den größten Garten nach einer Aufwärmphase mit Bewegung, Drehung und Wandel in eine Textur. Er wartet jeweils auf die GPU. Die Messung schließt die tatsächliche Bildschirmausgabe aus. Beide Tablet-Profile werden dabei nur mit Metal auf ihre Renderkonfiguration geprüft.
 
-## Garten und Licht
+## Tiere, Garten und Licht
 
-Im Vordergrund bestehen Rosen, Hortensien und Lorbeer aus einzelnen gewölbten Blättern. Beim Laden berechnet der Renderer aus 18 Richtungen die Abschattung der Modelle. Die Gelenke der Tiere bewegen die so schattierten Oberflächen mit. Die Sonne wirft zusätzliche Schatten, die auch die Lücken im Laub berücksichtigen. Die sechs nächstgelegenen Pilz- und Laternenlichter beleuchten ihre Umgebung.
+Die [Bewegungen der Tiere](src/scene/gait.rs) richten sich nach der zurückgelegten Strecke. Beim Trab setzen Fuchs und Hirsch diagonal gegenüberliegende Pfoten oder Hufe auf. Beim Wenden heben sie die Füße nacheinander an. Hase, Frosch und Eichhörnchen gehen vor dem Absprung in die Hocke und federn die Landung ab. Das Rotkehlchen breitet die Flügel aus und faltet sie nach der Landung wieder ein. Wenn du auf dem nächsten Wegstück stehst, wartet das Tier. Säge, Kanister, Glocke und Wandelpilze stehen seitlich am Weg.
+
+Zwischen den Blüten fliegen [Schmetterlinge](src/scene/butterflies.rs). Wind bewegt die Gräser und trägt Blütenblätter über den Weg. An den Eingängen hängen goldene Sterne zwischen den Blütentrauben. Am Wegrand stehen kleine Feenhäuser mit leuchtenden Fenstern.
+
+Im Vordergrund bestehen Rosen, Hortensien und Lorbeer aus einzelnen gewölbten Blättern. Beim Laden berechnet der Renderer aus 18 Richtungen die Abschattung der Modelle. Die Gelenke der Tiere bewegen die so schattierten Oberflächen mit. Die Sonne wirft zusätzliche Schatten, die auch die Lücken im Laub berücksichtigen. Von Pilzen, Laternen, Sternen und Feenhäusern beleuchten jeweils die sechs nächstgelegenen Lichtquellen ihre Umgebung.
 
 Für dichtes Fülllaub, Farne, Baumkronen und weiter entfernte Blüten nutzt der Renderer [Pflanzentexturen](assets/textures/QUELLEN.txt) auf gebogenen Flächen. In [scene.json](assets/scene.json) legt `relief_range` die Reichweite der detaillierten Blütenmodelle für Mac, Fire und Redmi in Feldern fest. Die Reihenfolge der Pflanzen bleibt über die Grafikprofile hinweg erhalten.
 

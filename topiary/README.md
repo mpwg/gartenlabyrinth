@@ -10,6 +10,9 @@ Die Dateien in `assets/models/` lassen sich ohne Neukompilierung ändern. Zum Au
 - `index.json` bestimmt die Version des Formats, die Einheit, den Startwert für die Streuung sowie Farben, Querschnitte und die Liste der Szenendateien.
 - `garden.json` enthält die Hecken, den Durchgang, die Blumen und kleine Objekte am Weg.
 - `animals.json` beschreibt die sechs Tiere einschließlich ihrer Gelenke.
+- `butterflies.json` enthält die Schmetterlinge `morpho` und `emberwing` mit beweglichen Flügeln.
+- `cottages.json` enthält die Feenhäuser mit Sternspitze und Glockenturm.
+- `starlight.json` beschreibt die Sternanhänger, den Blauregen, die Gräser und die einzelnen Blütenblätter im Wind.
 - `tools.json` enthält die Fundstücke, die Glocke und das verschlossene Tor.
 - `landmarks.json` definiert die Bäume, die Wassermühle, den Brunnen und die Eule auf ihrem Sockel.
 - `paradise.json` enthält den Rosenbogen, die Laterne, die Riesen- und Honigpilze, die Uferpflanzen und die bemoosten Steine. Die Blütenköpfe `briar` und `lacecap` zeigen entlang der lokalen positiven Z-Achse aus der Hecke heraus.
