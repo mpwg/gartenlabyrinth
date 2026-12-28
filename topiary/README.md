@@ -10,6 +10,7 @@ Die Dateien in `assets/models/` lassen sich ohne Neukompilierung ändern. Zum Au
 - `index.json` bestimmt die Version des Formats, die Einheit, den Startwert für die Streuung sowie Farben, Querschnitte und die Liste der Szenendateien.
 - `garden.json` enthält die Hecken, den Durchgang, die Blumen und kleine Objekte am Weg.
 - `animals.json` beschreibt die sechs Tiere einschließlich ihrer Gelenke.
+- `dragon.json`, `heartwood.json` und `bower.json` enthalten die Blütendrachen, die beweglichen Baumgesichter und die schwebenden Gärten.
 - `butterflies.json` enthält die Schmetterlinge `morpho` und `emberwing` mit beweglichen Flügeln.
 - `cottages.json` enthält die Feenhäuser mit Sternspitze und Glockenturm.
 - `starlight.json` beschreibt die Sternanhänger, den Blauregen, die Gräser und die einzelnen Blütenblätter im Wind.
