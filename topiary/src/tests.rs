@@ -172,22 +172,29 @@ fn invalid_motion_or_scatter_is_rejected_at_load() {
     }
 }
 
-#[test]
-fn garden_catalog_builds_renderable_models_within_budget() {
-    #[derive(Deserialize)]
-    struct Catalog {
-        budgets: Vec<(usize, Vec<String>)>,
-        moving: Vec<String>,
-        poses: [f32; 3],
-        hedges: Vec<String>,
-        width: f32,
-        height: f32,
-    }
+#[derive(Deserialize)]
+struct Catalog {
+    budgets: Vec<(usize, Vec<String>)>,
+    moving: Vec<String>,
+    poses: [f32; 3],
+    hedges: Vec<String>,
+    flowers: Vec<String>,
+    width: f32,
+    height: f32,
+}
+
+fn garden() -> (Library, Catalog) {
     let catalog: Catalog =
         serde_json::from_slice(&fixture("models/catalog.json").unwrap()).unwrap();
     let library =
         Library::load(|path| std::fs::read(format!("../assets/{path}")).map_err(|e| e.to_string()))
             .unwrap();
+    (library, catalog)
+}
+
+#[test]
+fn garden_catalog_builds_renderable_models_within_budget() {
+    let (library, catalog) = garden();
     let mut violations = vec![];
     for (budget, ids) in catalog.budgets {
         for id in ids {
@@ -254,5 +261,20 @@ fn folded_leaf_has_a_crease_and_no_hidden_back_faces() {
             extreme.reduce(f32::max)
         };
         assert!((x.unwrap() - expected[0]).abs() < 1e-5);
+    }
+}
+
+#[test]
+fn verge_species_are_distinct_even_without_color() {
+    let (library, catalog) = garden();
+    let mut shapes = Vec::new();
+    for id in catalog.flowers {
+        let mesh = library.mesh(&id, catalog.poses[0]).unwrap();
+        let shape: Vec<_> = mesh.vertices.iter().map(|v| v.position).collect();
+        assert!(
+            !shapes.contains(&shape),
+            "{id} repeats another species' silhouette"
+        );
+        shapes.push(shape);
     }
 }

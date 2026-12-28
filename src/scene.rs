@@ -23,6 +23,9 @@ pub struct Scene {
     pub border: f32,
     pub flowers: usize,
     pub pebbles: usize,
+    pub pebble_scale: [f32; 2],
+    pub motes: usize,
+    pub rare_chance: f32,
     pub tree_chance: f32,
     pub path: [[f32; 3]; 4],
     pub animations: Vec<String>,
@@ -112,6 +115,12 @@ impl Scene {
             || s.near <= 0.
             || s.cell <= 0.
             || s.eye <= 0.
+            || s.biomes.iter().any(String::is_empty)
+            || !(0.0..=1.0).contains(&s.rare_chance)
+            || s.swirl.duration <= 0.
+            || s.profiles
+                .iter()
+                .any(|q| !matches!(q.samples, 1 | 4) || q.shadow == 0)
             || !(30.0..130.).contains(&s.fov)
             || s.sun[1] <= 0.
             || s.profiles.iter().any(|q| {
@@ -228,7 +237,7 @@ impl Scene {
                         let delta = (k as f32 + r()) / self.flowers as f32 - 0.5;
                         let foot = pos
                             + (axis * (self.border + r() * 0.042) + tangent * delta) * self.cell;
-                        if r() < 0.5 {
+                        if r() < 0.75 {
                             f.put(
                                 &format!("flowers{b}"),
                                 foot,
@@ -248,12 +257,30 @@ impl Scene {
                         );
                     }
                 }
+                for _ in 0..self.motes {
+                    let a = &self.swirl;
+                    let turn = r() * TAU + g.elapsed * 0.57;
+                    let phase = (r() + g.elapsed * 0.087).fract();
+                    let offset = Vec3::new(
+                        (r() - 0.5) * self.cell + turn.cos() * 0.22,
+                        phase * a.height,
+                        (r() - 0.5) * self.cell + turn.sin() * 0.22,
+                    );
+                    f.put(
+                        "spore",
+                        pos + offset,
+                        a.size * 0.41 * (phase * TAU * 0.5).sin(),
+                        turn,
+                        1.,
+                        b,
+                    );
+                }
                 for _ in 0..self.pebbles {
                     let offset = Vec3::new(r() - 0.5, 0., r() - 0.5) * self.cell;
                     f.put(
                         "pebble",
                         pos + offset,
-                        0.32 + r() * 0.66,
+                        self.pebble_scale[0] + r() * (self.pebble_scale[1] - self.pebble_scale[0]),
                         r() * TAU,
                         tint,
                         b,
@@ -261,6 +288,20 @@ impl Scene {
                 }
             }
         }
+        // The visitor keeps the same identity and path as its guide across every change.
+        let visitor = if sample(g.seed as u32 ^ 0x5be5309a) < self.rare_chance {
+            g.items
+                .iter()
+                .find(|i| {
+                    matches!(
+                        i.kind.as_str(),
+                        "fox" | "frog" | "squirrel" | "rabbit" | "bird"
+                    )
+                })
+                .map(|i| i.id)
+        } else {
+            None
+        };
         for i in &g.items {
             let location = Vec3::new(i.x * self.cell, 0., i.z * self.cell);
             if location.distance(eye) > far + self.cell {
@@ -268,7 +309,18 @@ impl Scene {
             }
             let b = g.biome(i.x.round() as i32, i.z.round() as i32);
             let yaw = if i.kind == "key" { g.elapsed } else { i.yaw };
-            f.put(&i.kind, location, 1., yaw, 1., b);
+            f.put(
+                if Some(i.id) == visitor {
+                    "stag"
+                } else {
+                    &i.kind
+                },
+                location,
+                1.,
+                yaw,
+                1.,
+                b,
+            );
             if let Some(h) = self.aura.get(&i.kind) {
                 let a = &self.swirl;
                 for k in 0..12u32 {
@@ -356,5 +408,41 @@ mod tests {
             serde_json::from_slice(include_bytes!("../assets/scene.json")).unwrap();
         raw["near"] = (-1).into();
         assert!(Scene::parse(&serde_json::to_vec(&raw).unwrap()).is_err())
+    }
+}
+#[cfg(test)]
+mod discoveries {
+    use super::*;
+    fn scene() -> Scene {
+        Scene::parse(include_bytes!("../assets/scene.json")).unwrap()
+    }
+    #[test]
+    fn rare_visitors_are_seeded_but_uncommon() {
+        let c = garden::Config::parse(include_bytes!("../assets/world.json")).unwrap();
+        let s = scene();
+        let mut count = 0;
+        for seed in 0..128 {
+            let g = Game::new(&c, 0, seed).unwrap();
+            let a = s.frame(&g, 1., 0, 0., 0.);
+            let b = s.frame(&g, 1., 0, 0., 1.);
+            assert_eq!(a.groups.contains_key("stag"), b.groups.contains_key("stag"));
+            count += a.groups.contains_key("stag") as usize;
+        }
+        assert!((1..16).contains(&count), "{count} Begegnungen");
+    }
+    #[test]
+    fn pollen_drifts_even_far_from_pickups() {
+        let c = garden::Config::parse(include_bytes!("../assets/world.json")).unwrap();
+        let mut g = Game::new(&c, 0, 7).unwrap();
+        g.items.clear();
+        let s = scene();
+        let before = s.frame(&g, 1., 0, 0., 0.);
+        g.step(0.1, 0., 0.);
+        let after = s.frame(&g, 1., 0, 0., 0.);
+        assert!(before.groups.contains_key("spore"));
+        assert_ne!(
+            before.groups["spore"][0].point,
+            after.groups["spore"][0].point
+        );
     }
 }

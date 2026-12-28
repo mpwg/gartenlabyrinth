@@ -2,9 +2,10 @@
   "budgets":[
     [1500,["hedge0","hedge1","hedge2","hedge3"]],
     [250,["flowers0","flowers1","flowers2","flowers3","grass","pebble","spore"]],
-    [8000,["weak","cut","fox","rabbit","squirrel","bird","frog","fountain","mill","bell","gate","key","saw","fuel","mushroom","tree","willow","oak","statue"]]
+    [8000,["weak","cut","stag","fox","rabbit","squirrel","bird","frog","fountain","mill","bell","gate","key","saw","fuel","mushroom","tree","willow","oak","statue"]]
   ],
-  "moving":["fox","rabbit","squirrel","bird","frog","mill"],
+  "moving":["stag","fox","rabbit","squirrel","bird","frog","mill"],
+  "flowers":["flowers0","flowers1","flowers2","flowers3"],
   "poses":[0,0.417,1.3],
   "hedges":["hedge0","hedge1","hedge2","hedge3"],
   "width":3.2,

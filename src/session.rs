@@ -143,7 +143,7 @@ impl Session {
         if next == Pause {
             self.save();
         }
-        if next == Home {
+        if matches!(next, Home | Size) {
             self.game = None;
             self.surge = 0.;
             self.stride = 0.;
@@ -316,4 +316,21 @@ mod tests {
         assert_eq!(a.z, b.z);
         assert!((a.elapsed - 1.).abs() < 0.001)
     }
+}
+#[test]
+fn won_game_leaves_no_effects_when_choosing_another_size() {
+    let mut s = Session::new(
+        Layout::parse(include_bytes!("../assets/ui/layout.json")).unwrap(),
+        Config::parse(include_bytes!("../assets/world.json")).unwrap(),
+        Store::new(std::env::temp_dir()),
+    );
+    let mut g = Game::new(&s.config, 0, 9).unwrap();
+    g.key = true;
+    g.won = true;
+    s.game = Some(g);
+    s.page = Page::Win;
+    s.surge = 1.;
+    s.action(Action::Go(Page::Size));
+    assert!(s.game.is_none());
+    assert_eq!(s.surge, 0.);
 }
