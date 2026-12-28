@@ -22,6 +22,7 @@ pub struct Slot {
     pub key: bool,
     pub won: bool,
     pub name: String,
+    pub last_visit: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -29,6 +30,46 @@ struct Snapshot<T> {
     version: u8,
     updated: u128,
     game: T,
+}
+
+fn now_nanos() -> Result<u128, String> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .map_err(|e| e.to_string())
+}
+
+fn last_visit(now: u128, updated: u128) -> String {
+    let seconds = now.saturating_sub(updated) / 1_000_000_000;
+    match seconds {
+        0..60 => "gerade eben".into(),
+        60..3600 => format!("vor {} Min.", seconds / 60),
+        3600..86400 => format!("vor {} Std.", seconds / 3600),
+        86400..172800 => "vor 1 Tag".into(),
+        _ => format!("vor {} Tagen", seconds / 86400),
+    }
+}
+
+fn garden_name(game: &Game) -> String {
+    let hash = super::maze::mix(game.seed);
+    let prefixes = [
+        "Rosen", "Moos", "Blüten", "Silber", "Wald", "Sonnen", "Wiesen", "Mond",
+    ];
+    let prefix = prefixes[(hash >> 32) as usize % prefixes.len()];
+    let place = game
+        .items
+        .iter()
+        .filter(|i| i.kind != game.hiding_place)
+        .find_map(|i| match i.kind.as_str() {
+            "oak" => Some("eiche"),
+            "willow" => Some("weide"),
+            "mill" => Some("mühle"),
+            "fountain" => Some("brunnen"),
+            "statue" => Some("statue"),
+            _ => None,
+        })
+        .unwrap_or("garten");
+    format!("{prefix}{place} {:04}", hash % 10000)
 }
 
 impl Store {
@@ -46,6 +87,7 @@ impl Store {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(format!("{}: {e}", self.0.display())),
         };
+        let now = now_nanos()?;
         let mut slots = Vec::new();
         for entry in entries {
             let path = entry.map_err(|e| e.to_string())?.path();
@@ -70,7 +112,8 @@ impl Store {
                     elapsed: game.elapsed,
                     key: game.key,
                     won: game.won,
-                    name: format!("Garten {:04}", super::maze::mix(seed) % 10000),
+                    name: garden_name(&game),
+                    last_visit: last_visit(now, updated),
                 },
             ));
         }
@@ -80,10 +123,7 @@ impl Store {
 
     pub fn save(&self, game: &Game) -> Result<(), String> {
         game.validate()?;
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|e| e.to_string())?
-            .as_nanos();
+        let timestamp = now_nanos()?;
         let data = serde_json::to_vec(&Snapshot {
             version: 1,
             game,

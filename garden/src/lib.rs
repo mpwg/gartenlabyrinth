@@ -49,6 +49,8 @@ pub struct Game {
     tiles: Vec<Tile>,
     next_change: f32,
     hint_time: f32,
+    #[serde(default)]
+    gate_visited: bool,
     hiding_place: String,
     #[serde(skip)]
     routes: Vec<usize>,

@@ -58,6 +58,7 @@ impl Game {
             tiles: vec![Tile::Wall; width * height],
             next_change: 0.,
             hint_time: 0.,
+            gate_visited: false,
             hiding_place: String::new(),
             routes: Vec::new(),
         };
@@ -171,29 +172,55 @@ impl Game {
         self.changes = self.changes.saturating_add(1);
         self.routes.clear();
         self.carve();
+        for item in &mut self.items {
+            if let Some(motion) = &mut item.motion
+                && let Some(next) = motion.to
+                && !self.tiles[next].walkable()
+            {
+                motion.to = Some(item.x.round() as usize + item.z.round() as usize * self.width);
+            }
+        }
         self.next_change = self.random(self.config.change_seconds);
     }
 
     // Rooms occupy odd rows and columns. A link is the single tile separating
     // adjacent rooms. Each clearing includes the four corners around its tree.
     fn carve(&mut self) {
-        let s = self.config.sizes[self.size];
+        // Dense gardens can run out of independent junctions. Try a bounded
+        // number of layouts before allowing weak points nearer the boundary.
+        const RETRIES: usize = 8;
+        let minimum = self.config.sizes[self.size].weak.min(3);
+        let old = std::mem::take(&mut self.tiles);
+        for attempt in 0..=RETRIES {
+            self.tiles = vec![Tile::Wall; old.len()];
+            self.carve_layout(&old, attempt == RETRIES);
+            if self
+                .tiles
+                .iter()
+                .filter(|t| matches!(t, Tile::Cut | Tile::Weak))
+                .count()
+                >= minimum
+            {
+                break;
+            }
+        }
+    }
+
+    fn preserve_clearings_and_cuts(&mut self, old: &[Tile]) -> (Vec<bool>, Vec<bool>) {
         let w = self.width;
         let gate = &self.items[0];
         let end = gate.x as usize + gate.z as usize * w;
-        let old = std::mem::replace(&mut self.tiles, vec![Tile::Wall; w * self.height]);
-        let mut at_cut = vec![false; old.len()];
+        let mut cut_end = vec![false; old.len()];
+        let mut obstacle = vec![false; old.len()];
+        obstacle[end] = true;
         for (index, tile) in old.iter().enumerate() {
             if *tile != Tile::Cut {
                 continue;
             }
             self.tiles[index] = Tile::Cut;
             let d = if old[index - 1].walkable() { 1 } else { w };
-            for room in [index - d, index + d] {
-                for link in [room - 1, room + 1, room - w, room + w] {
-                    at_cut[link] = true;
-                }
-            }
+            cut_end[index - d] = true;
+            cut_end[index + d] = true;
         }
         for i in self
             .items
@@ -201,6 +228,7 @@ impl Game {
             .filter(|i| LANDMARKS.contains(&i.kind.as_str()))
         {
             let center = i.x as usize + i.z as usize * w;
+            obstacle[center] = true;
             for row in [center - w, center, center + w] {
                 self.tiles[row - 1..=row + 1].fill(Tile::Path);
             }
@@ -210,25 +238,32 @@ impl Game {
             self.tiles[start - w] = Tile::Path;
         } else {
             let r = self.config.radius;
-            let mut preserve = |cx: f32, cz: f32, target: Option<usize>| {
+            let mut preserve = |cx: f32, cz: f32| {
                 for x in [cx - r, cx + r] {
                     for z in [cz - r, cz + r] {
                         let cell = x.round() as usize + z.round() as usize * w;
                         self.tiles[cell] = old[cell];
                     }
                 }
-                if let Some(next) = target {
-                    self.tiles[next] = old[next];
-                }
             };
-            preserve(self.x, self.z, None);
+            preserve(self.x, self.z);
             for i in &self.items {
-                if let Some(motion) = i.motion {
-                    preserve(i.x, i.z, motion.to);
+                if i.motion.is_some() {
+                    preserve(i.x, i.z);
                 }
             }
         }
+        (cut_end, obstacle)
+    }
+
+    fn carve_layout(&mut self, old: &[Tile], allow_edge: bool) {
+        let s = self.config.sizes[self.size];
+        let w = self.width;
+        let gate = &self.items[0];
+        let end = gate.x as usize + gate.z as usize * w;
+        let (cut_end, obstacle) = self.preserve_clearings_and_cuts(old);
         let mut links = Vec::new();
+        let mut corridor = vec![false; old.len()];
         let mut forest = Forest((0..self.tiles.len()).collect());
         for r in 0..s.rows {
             for c in 0..s.columns {
@@ -241,6 +276,7 @@ impl Game {
                     {
                         continue;
                     }
+                    corridor[a + d] = !obstacle[a] && !obstacle[b];
                     if self.tiles[a + d].walkable() {
                         forest.connect(a, b);
                     } else {
@@ -252,16 +288,34 @@ impl Game {
 
         // A randomized spanning tree ensures the saw is always optional.
         shuffle(&mut self.rng, &mut links);
-        // Prefer new exits at a permanent cut, closing old exits where possible.
-        if self.changes != 0 {
-            links.sort_by_key(|&(a, d)| match (at_cut[a + d], old[a + d].walkable()) {
-                (true, false) => 0,
-                (false, _) => 1,
-                (true, true) => 2,
-            });
+        // A cut must lead somewhere new in either direction. Give both ends
+        // a previously closed exit first, even when this creates a cycle.
+        let near_cut = |a: usize, b: usize| cut_end[a] || cut_end[b];
+        if cut_end.contains(&true) {
+            let mut pending = cut_end.clone();
+            links.sort_by_key(|&(a, d)| cut_end[a] && cut_end[a + 2 * d]);
+            for fresh in [true, false] {
+                for &(a, d) in &links {
+                    let b = a + d * 2;
+                    let link = a + d;
+                    if (pending[a] || pending[b])
+                        && corridor[link]
+                        && (!fresh || !old[link].walkable())
+                    {
+                        self.tiles[link] = Tile::Path;
+                        forest.connect(a, b);
+                        pending[a] = false;
+                        pending[b] = false;
+                    }
+                }
+            }
+            links.sort_by_key(|&(a, d)| near_cut(a, a + d * 2));
         }
         let mut remaining = Vec::new();
         for (a, d) in links {
+            if self.tiles[a + d].walkable() {
+                continue;
+            }
             if forest.connect(a, a + d * 2) {
                 self.tiles[a + d] = Tile::Path;
             } else {
@@ -269,20 +323,81 @@ impl Game {
             }
         }
         shuffle(&mut self.rng, &mut remaining);
-        let mut weak = s.weak;
         let mut loops = s.loops;
-        for (link, d) in remaining {
-            if loops > 0 && !at_cut[link] {
+        for &(link, d) in &remaining {
+            if loops > 0 && !near_cut(link - d, link + d) {
                 self.tiles[link] = Tile::Path;
                 loops -= 1;
-            } else {
+            }
+        }
+        self.mark_weak_points(&remaining, &corridor, cut_end, allow_edge);
+    }
+
+    // Reserve locations where both ends can redirect to a different room.
+    // Two saw cuts must not compete for the same junction.
+    fn mark_weak_points(
+        &mut self,
+        remaining: &[(usize, usize)],
+        corridor: &[bool],
+        mut reserved: Vec<bool>,
+        allow_edge: bool,
+    ) {
+        let s = self.config.sizes[self.size];
+        let w = self.width;
+        let mut busy = vec![false; self.tiles.len()];
+        // Avoid a junction where an animal is already standing in an exit.
+        for animal in self.items.iter().filter(|i| i.motion.is_some()) {
+            let x = animal.x.round() as usize;
+            let z = animal.z.round() as usize;
+            if x % 2 != z % 2 {
+                let d = if x.is_multiple_of(2) { 1 } else { w };
+                busy[x + z * w - d] = true;
+                busy[x + z * w + d] = true;
+            }
+        }
+        let mut weak = s.weak;
+        for pass in 0..(if allow_edge { 3 } else { 1 }) {
+            for &(link, d) in remaining {
+                if weak == 0 || (pass > 0 && s.weak - weak >= 3) {
+                    return;
+                }
                 let side = if d == w { 1 } else { w };
-                if weak > 0
-                    && self.tiles[link - side] == Tile::Wall
-                    && self.tiles[link + side] == Tile::Wall
+                let a = link - d;
+                let b = link + d;
+                if self.tiles[link] != Tile::Wall
+                    || !corridor[link]
+                    || busy[a]
+                    || busy[b]
+                    || reserved[a]
+                    || reserved[b]
+                    || self.tiles[link - side] != Tile::Wall
+                    || self.tiles[link + side] != Tile::Wall
                 {
+                    continue;
+                }
+                let alternative = |room: usize| {
+                    let exits = [room - 1, room + 1, room - w, room + w];
+                    if pass < 2 && exits.iter().any(|&i| !corridor[i]) {
+                        return false;
+                    }
+                    if pass == 0 && exits.iter().any(|&i| reserved[2 * i - room]) {
+                        return false;
+                    }
+                    exits
+                        .iter()
+                        .any(|&i| i != link && corridor[i] && self.tiles[i].walkable())
+                        && exits
+                            .iter()
+                            .any(|&i| i != link && corridor[i] && !self.tiles[i].walkable())
+                };
+                if alternative(a) && alternative(b) {
                     self.tiles[link] = Tile::Weak;
+                    reserved[a] = true;
+                    reserved[b] = true;
                     weak -= 1;
+                    if weak == 0 {
+                        break;
+                    }
                 }
             }
         }

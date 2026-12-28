@@ -375,6 +375,14 @@ impl Painter<'_> {
                         self.button([u, v, width, ht], "", Load(slot.seed), false, n);
                         self.label(&slot.name, [u + n, v + ht * 0.31], n, false, CREAM, 0.);
                         self.label(
+                            &slot.last_visit,
+                            [u + width - n, v + ht * 0.31],
+                            fs,
+                            false,
+                            CREAM,
+                            1.,
+                        );
+                        self.label(
                             &format!(
                                 "{}  ·  {} Min.  ·  {}",
                                 l.sizes[slot.size][0],
@@ -511,6 +519,16 @@ impl Painter<'_> {
                         CREAM,
                         0.,
                     );
+                    if let Some(clue) = s.game.as_ref().and_then(garden::Game::known_clue) {
+                        self.label(
+                            &clue,
+                            [x, top + l.help_y + l.line * 2.],
+                            n,
+                            false,
+                            CREAM,
+                            0.,
+                        );
+                    }
                     self.button(
                         b(0.),
                         if win { "Neuer Garten" } else { "Weiterspielen" },
@@ -599,6 +617,24 @@ mod tests {
         for c in "Säge öffnen Fußweg Schlüssel".chars() {
             assert!(a.chars.contains_key(&(false, c)))
         }
+    }
+    #[test]
+    fn save_menu_displays_the_latest_visit() {
+        let (a, mut s) = loaded();
+        s.page = Page::Saves(0);
+        s.slots.push(garden::Slot {
+            seed: 1,
+            size: 0,
+            elapsed: 0.,
+            key: false,
+            won: false,
+            name: "Rosenmühle".into(),
+            last_visit: "gerade eben".into(),
+        });
+        let before = a.paint(&s, s.layout.design, None, true).vertices;
+        s.slots[0].last_visit = "vor 18 Tagen".into();
+        let after = a.paint(&s, s.layout.design, None, true).vertices;
+        assert!(before.len() != after.len() || before.iter().zip(after).any(|(x, y)| x.uv != y.uv));
     }
     #[test]
     fn every_size_and_menu_is_reachable_by_touch() {

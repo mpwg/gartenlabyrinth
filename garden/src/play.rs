@@ -181,7 +181,10 @@ impl Game {
                 self.won = true;
                 return "Das Tor ist offen!".into();
             }
-            "gate" => return self.clue(),
+            "gate" => {
+                self.gate_visited = true;
+                return self.clue();
+            }
             "bell" => {
                 self.hint_time = self.config.hint_seconds;
                 return "Der Klang weist zum Tor.".into();
@@ -208,6 +211,11 @@ impl Game {
         };
         self.items.remove(pos);
         text.into()
+    }
+
+    /// Only reveal the hiding place after the player inspected the locked gate.
+    pub fn known_clue(&self) -> Option<String> {
+        (self.gate_visited && !self.key).then(|| self.clue())
     }
 
     pub fn clue(&self) -> String {

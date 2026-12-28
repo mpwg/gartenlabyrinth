@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use super::{Game, config::LANDMARKS};
+use super::{Game, Tile, config::LANDMARKS};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
@@ -11,6 +11,20 @@ pub(super) struct Motion {
 }
 
 impl Game {
+    // At a fork beside a freshly cut hedge, guides look down the correct
+    // branch from the junction, keeping the alternative paths clear.
+    fn by_cut_fork(&self, cell: usize) -> bool {
+        let w = self.width;
+        if self.tiles[cell] != Tile::Path || (cell % w) % 2 == (cell / w) % 2 {
+            return false;
+        }
+        let axis = if (cell % w).is_multiple_of(2) { 1 } else { w };
+        [cell - axis, cell + axis].into_iter().any(|room| {
+            let exits = [room - 1, room + 1, room - w, room + w].map(|i| self.tiles[i]);
+            exits.contains(&Tile::Cut)
+        })
+    }
+
     // All animals share a single breadth-first route map. Rebuild only when
     // the goal changes or a passage is opened or closed.
     fn plan_routes(&self) -> Vec<usize> {
@@ -83,10 +97,11 @@ impl Game {
             let angle = dx.atan2(-dz) - i.yaw;
             let turn = angle.sin().atan2(angle.cos());
             let limit = self.config.animal_turn * dt;
+            let look_only = motion.to.is_none() && (self.routes[to] == to || self.by_cut_fork(to));
             let i = &mut self.items[idx];
             i.yaw += turn.clamp(-limit, limit);
             // At the last junction the animal simply looks towards the goal.
-            if self.routes[to] == to && motion.to.is_none() {
+            if look_only {
                 continue;
             }
             motion.to = Some(to);

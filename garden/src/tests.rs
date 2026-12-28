@@ -675,3 +675,184 @@ fn rejects_a_corrupted_saw_cut_without_two_open_ends() {
     g.tiles.swap(old, broken);
     assert!(store.save(&g).is_err());
 }
+
+#[test]
+fn garden_names_refer_to_a_landmark_other_than_the_hiding_place() {
+    let dir = TempDir::new("place");
+    let store = Store::new(dir.0.clone());
+    for seed in 0..15 {
+        let mut g = game(seed, 0);
+        store.save(&g).unwrap();
+        let name = store.list().unwrap().remove(0).name;
+        let mentions = |s: &str| name.to_lowercase().contains(s);
+        let mut found = false;
+        for (kind, text) in [
+            ("mill", "mühle"),
+            ("oak", "eiche"),
+            ("statue", "statue"),
+            ("willow", "weide"),
+            ("fountain", "brunnen"),
+        ] {
+            if mentions(text) {
+                let item = find(&g, kind);
+                let key = find(&g, "key");
+                assert!(
+                    (item.x - key.x).hypot(item.z - key.z) > 2.,
+                    "name revealed the key"
+                );
+                found = true;
+            }
+        }
+        assert!(found, "missing real landmark in {name}");
+        use_item(&mut g, "mushroom");
+        use_item(&mut g, "key");
+        store.save(&g).unwrap();
+        assert_eq!(store.list().unwrap().remove(0).name, name);
+        store.delete(seed).unwrap();
+    }
+}
+
+#[test]
+fn last_visit_is_relative_to_the_save_timestamp() {
+    let dir = TempDir::new("time");
+    let store = Store::new(dir.0.clone());
+    let g = game(716, 0);
+    store.save(&g).unwrap();
+    let file = dir.0.join(format!("{}.json", g.seed));
+    let mut snapshot: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let now = snapshot["updated"].as_u64().unwrap();
+    for (age, expected) in [
+        (0, "gerade eben"),
+        (95, "vor 1 Min."),
+        (900, "vor 15 Min."),
+        (3 * 3600 + 40, "vor 3 Std."),
+        (90000, "vor 1 Tag"),
+        (180000, "vor 2 Tagen"),
+    ] {
+        snapshot["updated"] = (now - age * 1_000_000_000u64).into();
+        std::fs::write(&file, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        assert_eq!(store.list().unwrap()[0].last_visit, expected);
+    }
+}
+
+#[test]
+fn remembering_a_gate_clue_survives_changes_and_loading_until_the_key_is_found() {
+    let dir = TempDir::new("clue");
+    let store = Store::new(dir.0.clone());
+    let mut g = game(19, 1);
+    assert!(g.known_clue().is_none());
+    let clue = use_item(&mut g, "gate");
+    use_item(&mut g, "bell");
+    use_item(&mut g, "mushroom");
+    for _ in 0..35 {
+        g.step(0.1, 0., 0.);
+    }
+    store.save(&g).unwrap();
+    let mut loaded = store.load(g.seed).unwrap();
+    assert_eq!(loaded.known_clue(), Some(clue));
+    assert!(loaded.hint().is_some());
+    for _ in 0..=(g.config.hint_seconds * 10.) as usize {
+        assert_eq!(g.hint(), loaded.hint());
+        g.step(0.1, 0., 0.);
+        loaded.step(0.1, 0., 0.);
+    }
+    use_item(&mut loaded, "key");
+    assert!(loaded.known_clue().is_none());
+    let file = dir.0.join(format!("{}.json", g.seed));
+    let mut snapshot: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    snapshot["game"]
+        .as_object_mut()
+        .unwrap()
+        .remove("gate_visited");
+    std::fs::write(&file, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    assert!(store.load(g.seed).unwrap().known_clue().is_none());
+}
+
+// Which rooms are actually reachable in one corridor after emerging from the cut?
+fn exits(g: &Game, cut: usize, room: usize) -> Vec<usize> {
+    let walk = |index: usize| g.can_stand((index % g.width) as f32, (index / g.width) as f32);
+    [room - 1, room + 1, room - g.width, room + g.width]
+        .into_iter()
+        .filter(|&link| link != cut && walk(link))
+        .map(|link| link * 2 - room)
+        .filter(|&other| walk(other))
+        .collect()
+}
+
+fn assert_new_exits(before: &Game, g: &Game) {
+    for (cut, t) in before.tiles.iter().enumerate() {
+        if *t != Tile::Cut {
+            continue;
+        }
+        assert_eq!(g.tiles[cut], Tile::Cut);
+        let axis = if before.tiles[cut - 1].walkable() {
+            1
+        } else {
+            g.width
+        };
+        for room in [cut - axis, cut + axis] {
+            let old = exits(before, cut, room);
+            let new = exits(g, cut, room);
+            assert!(
+                new.iter().any(|other| !old.contains(other)),
+                "no new destination after crossing cut {cut} to {room} (seed {}, change {}): {old:?} -> {new:?}",
+                g.seed,
+                g.changes
+            );
+        }
+    }
+}
+
+#[test]
+fn after_crossing_a_cut_the_next_corridor_leads_to_a_new_room_even_after_loading() {
+    let dir = TempDir::new("reroute");
+    let store = Store::new(dir.0.clone());
+    for seed in 0..24 {
+        let mut g = game(seed, 0);
+        use_item(&mut g, "saw");
+        use_item(&mut g, "fuel");
+        assert_eq!(try_cut(&mut g), Tile::Cut);
+        assert_eq!(try_cut(&mut g), Tile::Cut);
+        for _ in 0..2 {
+            store.save(&g).unwrap();
+            let mut loaded = store.load(g.seed).unwrap();
+            let before = g.clone();
+            use_item(&mut g, "mushroom");
+            use_item(&mut loaded, "mushroom");
+            assert_eq!(g.tiles, loaded.tiles, "replayed routes diverge");
+            assert_new_exits(&before, &g);
+        }
+    }
+}
+
+#[test]
+fn overlapping_cuts_and_moving_animals_cannot_block_new_exits() {
+    // Includes facing cuts, the starting animal on a connecting path,
+    // a player standing next to a cut and two guides approaching a fork.
+    for seed in [
+        17, 24, 58, 59, 74, 99, 490, 571, 945, 956, 1442, 1548, 1878, 3322, 3398, 3764, 3860,
+    ] {
+        let mut g = game(seed, 0);
+        use_item(&mut g, "saw");
+        use_item(&mut g, "fuel");
+        assert_eq!(try_cut(&mut g), Tile::Cut);
+        assert_eq!(try_cut(&mut g), Tile::Cut);
+        for _ in 0..5 {
+            for _ in 0..seed % 15 {
+                g.step(0.1, 0., 0.);
+            }
+            let before = g.clone();
+            if g.items.iter().any(|i| i.kind == "mushroom") {
+                use_item(&mut g, "mushroom");
+            } else {
+                g.transform();
+            }
+            for actor in g.items.iter().filter(|i| wildlife(i)) {
+                assert!(g.can_stand(actor.x, actor.z), "seed {seed}");
+            }
+            assert_new_exits(&before, &g);
+        }
+    }
+}
