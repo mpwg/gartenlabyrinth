@@ -128,3 +128,30 @@ fn laurel_reaches_up_and_out_from_the_hedge() {
         .unwrap();
     assert!(top.position[2] > 0.);
 }
+
+#[test]
+fn honeycaps_fit_the_verge_with_three_tiers_of_golden_gills() {
+    let mesh = garden().mesh("honeycaps", 0.).expect("missing honeycaps");
+    let (min, max) = bounds(&mesh);
+    assert!(min.y <= 0. && (0.36..0.44).contains(&max.y), "{min}..{max}");
+    for axis in [0, 2] {
+        assert!(max[axis] - min[axis] <= 0.5);
+        assert!((max[axis] + min[axis]).abs() < 0.08);
+    }
+
+    // The central cap is the tallest, with a shorter companion on either side.
+    for (x, y) in [(-0.15, 0.18), (0., 0.29), (0.14, 0.12)] {
+        assert!(
+            mesh.vertices.iter().any(|v| {
+                let [r, g, b] = v.color;
+                (v.position[0] - x).abs() < 0.055
+                    && (v.position[1] - y).abs() < 0.03
+                    && v.glow > 0.9
+                    && r > 0.95
+                    && g > 0.65
+                    && g > b
+            }),
+            "missing warm gills near ({x}, {y})"
+        );
+    }
+}

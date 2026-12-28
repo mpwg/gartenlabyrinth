@@ -1,5 +1,6 @@
 {
   "budgets":[
+    [3500,["honeycaps"]],
     [1600,["briar","lacecap"]],
     [500,["laurel"]],
     [22000,["rose_arch"]],

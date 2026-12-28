@@ -191,6 +191,22 @@
     "bayLeaf":[
       {"use":"laurelLeaf","glow":0.03},
       {"use":"laurelVein","paint":"midrib","glow":0.08}
+    ],
+    "honeyBell":[
+      {"use":"honeyDome","glow":0.49},
+      {"use":"honeyGill","paint":"honeyLight","turn":[90,0,0],"glow":1,"repeat":{"count":32,"spin":[0,11.25,0],"tilt":[0.58,0.44,0],"shade":0.06}},
+      {"use":"bud","paint":"cream","at":[0,0.069,0.061],"size":[0.005,0.004,0.009],"turn":[17,0,0],"glow":0.77,"repeat":{"count":7,"spin":[0,51.42857,0],"tilt":[8,17,6],"vary":0.39,"spread":[0.011,0,0.001]}},
+      {"use":"bud","paint":"nectar","at":[0,0.052,0.103],"size":[0.004,0.0035,0.006],"turn":[28,0,0],"glow":0.84,"repeat":{"count":11,"spin":[0,32.72727,0],"tilt":[6,19,10],"vary":0.5,"spread":[0.011,0,0.001]}},
+      {"use":"bud","paint":"nectar","at":[0,0.029,0.13],"size":[0.0024,0.0032,0.005],"turn":[49,0,0],"glow":0.92,"repeat":{"count":14,"spin":[0,25.71429,0],"tilt":[7,12,10],"vary":0.41,"spread":[0.011,0,0.001]}}
+    ],
+    "honeyMound":[
+      {"use":"plush","paint":"moss","at":[0,0.003,0],"size":[0.219,0.064,0.163],"turn":[5,11,0]},
+      {"use":"puff","paint":"yew","at":[0.082,0.031,0.047],"size":[0.106,0.037,0.089],"turn":[4,21,6]},
+      {"use":"puff","paint":"moss","at":[-0.108,0.02,0.025],"size":[0.09,0.04,0.075],"turn":[-13,3,7]},
+      {"use":"frond","paint":"lime","at":[0.003,0.041,0.074],"size":[0.006,0.046,0.008],"turn":[42,0,-8],"repeat":{"count":21,"spin":[0,137.51,0],"tilt":[18,15,14],"vary":0.28,"shade":0.19,"spread":[0.028,0.002,0.013]}},
+      {"use":"frond","paint":"mint","at":[0.009,0.029,0.129],"size":[0.008,0.066,0.013],"turn":[36,0,-6],"repeat":{"count":17,"spin":[0,137.51,0],"tilt":[24,18,13],"vary":0.29,"shade":0.17,"spread":[0.032,0.003,0.008]}},
+      {"use":"berry","paint":"yew","at":[0.008,0.053,0.044],"size":[0.033,0.016,0.029],"repeat":{"count":3,"spin":[0,121,0],"tilt":[6,19,7],"vary":0.26,"shade":0.18}},
+      {"use":"frond","paint":"linden","at":[0,0.059,0.046],"size":[0.005,0.028,0.007],"turn":[43,19,8],"repeat":{"count":10,"spin":[0,137.51,0],"tilt":[24,18,17],"vary":0.37,"shade":0.14}}
     ]
   },
   "models":{
@@ -258,6 +274,15 @@
       {"use":"bayLeaf","paint":"holly","at":[0.006,-0.074,-0.031],"size":[0.056,0.145,0.063],"turn":[44,2,23]},
       {"use":"bayLeaf","paint":"mint","at":[0.003,-0.17,-0.076],"size":[0.062,0.193,0.067],"turn":[13,28,-74]},
       {"use":"bayLeaf","paint":"holly","at":[0,-0.185,-0.082],"size":[0.063,0.174,0.071],"turn":[24,-28,43]}
+    ],
+    "honeycaps":[
+      {"use":"honeyMound"},
+      {"use":"honeyStem","paint":"candleStem","at":[-0.014,0.016,-0.039],"turn":[0,0,-4],"glow":0.47},
+      {"use":"honeyBell","paint":"wildHoney","at":[0.006,0.316,-0.039],"turn":[-10,7,5]},
+      {"use":"honeyStem","paint":"candleStem","at":[-0.115,0.011,0.036],"size":[0.79,0.663,0.79],"turn":[1,0,8],"glow":0.51},
+      {"use":"honeyBell","paint":"peachGold","at":[-0.143,0.211,0.04],"size":[0.74,0.81,0.74],"turn":[-9,-11,-6]},
+      {"use":"honeyStem","paint":"candleStem","at":[0.115,0.009,0.071],"size":[0.65,0.459,0.63],"turn":[4,0,-9],"glow":0.5},
+      {"use":"honeyBell","paint":"wildHoney","at":[0.136,0.146,0.08],"size":[0.64,0.72,0.64],"turn":[-6,13,9]}
     ]
   }
 }
