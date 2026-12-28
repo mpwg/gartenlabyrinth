@@ -4,7 +4,7 @@
 use super::{Frame, Vec3, sample};
 use garden::{Item, Travel};
 use glam::{Mat3, Quat};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 use topiary::{Library, Vertex};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -35,6 +35,20 @@ fn smooth(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
+// Offset from the moving hip and lift, in cycles. Interpolate only during
+// swing. The first and last half-strides meet the relaxed stance.
+fn step(distance: f32, cycles: f32, stagger: f32) -> (f32, f32) {
+    let anchor = (distance - stagger).floor() + stagger;
+    let start = (anchor + 0.25).max(0.);
+    let end = (anchor + 0.75).min(cycles);
+    let u = ((distance - start) / (end - start).max(0.001)).clamp(0., 1.);
+    let from = anchor.max(0.);
+    let to = (anchor + 1.).min(cycles);
+    let strike = from + (to - from) * smooth(u);
+    let lift = (PI * u).sin().powi(2) * (to - from).sqrt();
+    (distance - strike, lift)
+}
+
 fn transform(vertices: &mut [Vertex], pivot: Vec3, matrix: Mat3) {
     let normals = matrix.inverse().transpose();
     for v in vertices {
@@ -46,8 +60,7 @@ fn transform(vertices: &mut [Vertex], pivot: Vec3, matrix: Mat3) {
 impl Pose {
     pub(super) fn new(name: &str, item: &Item, travel: Travel, clock: f32, tile: f32) -> Self {
         let (gait, cycles, height, pitch) = match name {
-            "stag" => (Gait::Trot, 2., 0., 0.),
-            "fox" => (Gait::Trot, 3., 0., 0.),
+            "stag" | "fox" => (Gait::Trot, 4., 0., 0.),
             "rabbit" => (Gait::Bound, 3., 0.16, 0.31),
             "squirrel" => (Gait::Bound, 4., 0.103, 0.26),
             "frog" => (Gait::Bound, 2., 0.26, 0.47),
@@ -73,7 +86,7 @@ impl Pose {
             let beat = phase * TAU;
             let turn = travel.turn.abs();
             // The body settles under load between diagonal pairs of feet.
-            pose.offset.y = -0.019 * (beat.sin().powi(2) + turn * (item.yaw * 6.).sin().powi(2));
+            pose.offset.y = -0.019 * (beat.sin().powi(2) + turn * (item.yaw * 8.).sin().powi(2));
             pose.offset.x = 0.012 * beat.sin();
         } else if travel.turn != 0. {
             let lift = (item.yaw * 2.).sin().powi(2) * travel.turn.abs();
@@ -120,14 +133,15 @@ impl Pose {
             for [x, y, z] in joints {
                 for side in [-x, x] {
                     let hip = Vec3::new(side, y, z);
-                    let paw = hip.with_y(0.) + self.foot(hip) + self.offset;
+                    let (delta, twist) = self.foot(hip);
+                    let paw = hip.with_y(0.) + delta + self.offset;
                     let shade = (0.63 - paw.y * 6.).max(0.);
                     if shade > 0. {
                         f.put(
                             "contact",
-                            world(paw.with_y(0.) - Vec3::Z * 0.016),
+                            world(paw.with_y(0.) - Quat::from_rotation_y(twist) * Vec3::Z * 0.016),
                             scale * 0.31,
-                            yaw,
+                            yaw - twist,
                             shade,
                             biome,
                         );
@@ -139,34 +153,36 @@ impl Pose {
         f.poses.entry(name.into()).or_default().push(self);
     }
 
-    // Stance is a constant world position. During swing interpolate between
-    // successive footprints. The first and last half-strides meet the rest pose.
-    fn foot(&self, hip: Vec3) -> Vec3 {
+    // Plant forefeet ahead of the shoulders and hind feet behind the hips.
+    // The wider stance keeps the toes clear even at maximum stride overlap.
+    fn foot(&self, hip: Vec3) -> (Vec3, f32) {
         let flip = (hip.x * hip.z).is_sign_positive();
         let stagger = if flip { 0.5 } else { 0. };
-        let distance = self.travel.progress * self.cycles;
-        let anchor = (distance - stagger).floor() + stagger;
-        let start = (anchor + 0.25).max(0.);
-        let end = (anchor + 0.75).min(self.cycles);
-        let u = ((distance - start) / (end - start).max(0.001)).clamp(0., 1.);
-        let from = anchor.max(0.);
-        let to = (anchor + 1.).min(self.cycles);
-        let stride = (from + (to - from) * smooth(u)) * self.length;
-        let lift = (PI * u).sin().powi(2) * (to - from).sqrt();
-        let angle = self.yaw * 6. + TAU * stagger;
-        let turning = self.travel.turn.abs();
-        let rest = hip.with_y(0.);
-        let step = Quat::from_rotation_y(0.21 * angle.cos() * turning) * rest - rest;
-        let up = hip.y * (0.32 * lift + 0.21 * turning * angle.sin().max(0.));
-        step + Vec3::new(0., up, distance * self.length - stride) - self.offset
-    }
-
-    pub(crate) fn moving(&self) -> bool {
-        self.travel.progress > 0. || self.travel.turn != 0.
+        let rest = Vec3::new(hip.x.signum() * 0.025, 0., hip.z.signum() * 0.055);
+        if self.travel.turn != 0. {
+            // Two cycles per right angle. Counter-rotate the planted sole
+            // around the body so its position and direction both stay fixed.
+            let distance = self.yaw.rem_euclid(FRAC_PI_2) / FRAC_PI_4;
+            let (lag, lift) = step(distance, 2., stagger);
+            let twist = lag * FRAC_PI_4;
+            let base = hip.with_y(0.);
+            let target = Quat::from_rotation_y(twist) * (base + rest);
+            let up = Vec3::Y * hip.y * 0.21 * lift;
+            (target + up - base - self.offset, twist)
+        } else {
+            let (lag, lift) = step(self.travel.progress * self.cycles, self.cycles, stagger);
+            let offset = Vec3::new(0., hip.y * 0.32 * lift, lag * self.length);
+            (rest + offset - self.offset, 0.)
+        }
     }
 
     fn leg(&self, hip: Vec3, vertices: &mut [Vertex]) {
-        let delta = self.foot(hip);
+        let (mut delta, twist) = self.foot(hip);
+        let sole = vertices
+            .iter()
+            .map(|v| v.position[1])
+            .fold(f32::INFINITY, f32::min);
+        delta.y -= sole;
         // Keep the sole flat. Blend the shank into the shoulder and fold the
         // knee towards the chest as the foot leaves the ground.
         let bend = -hip.z.signum() * delta.y * 0.67;
@@ -174,13 +190,21 @@ impl Pose {
             let p = Vec3::from(v.position);
             let t = ((hip.y - p.y) / (hip.y * 0.81)).clamp(0., 1.);
             let knee = 4. * t * (1. - t);
-            v.position = (p + delta * t + Vec3::Z * knee * bend).into();
-            if t > 0. && t < 1. {
-                let mut n = Vec3::from(v.normal);
-                n.y += (delta.x * n.x + (delta.z + 4. * (1. - 2. * t) * bend) * n.z)
-                    / (hip.y * 0.81 - delta.y);
-                v.normal = n.normalize().into();
+            let mut n = Vec3::from(v.normal);
+            let mut at = p;
+            if twist != 0. && t > 0. {
+                let rot = Quat::from_rotation_y(twist * t);
+                at = hip + rot * (p - hip);
+                n = rot * n;
             }
+            v.position = (at + delta * t + Vec3::Z * knee * bend).into();
+            if t > 0. && t < 1. {
+                let shear =
+                    delta + Vec3::Y.cross(at - hip) * twist + Vec3::Z * (4. * (1. - 2. * t) * bend);
+                n.y += (shear.x * n.x + shear.z * n.z) / (hip.y * 0.81 - delta.y);
+                n = n.normalize();
+            }
+            v.normal = n.into();
         }
     }
 
@@ -247,11 +271,16 @@ impl Pose {
                 }
             })
             .expect("validated animal");
-        // Breathing scales around the ground, leaving the feet planted.
+        // Anchor breathing at ground level even when the shoulders settle.
         let breath = 0.013 * (clock * 3.8).sin();
         let scale = Vec3::new(1. + self.crouch * 0.31, 1. + breath - self.crouch, 1.);
         let pivot = if flight { 0.145 } else { 0.18 };
-        transform(&mut vertices, Vec3::ZERO, Mat3::from_diagonal(scale));
+        let ground = if self.gait == Gait::Trot {
+            -self.offset
+        } else {
+            Vec3::ZERO
+        };
+        transform(&mut vertices, ground, Mat3::from_diagonal(scale));
         if self.pitch != 0. {
             transform(
                 &mut vertices,
@@ -278,19 +307,100 @@ mod tests {
             .unwrap()
     }
     #[test]
-    fn planted_diagonal_stays_in_world_space_while_the_other_swings() {
+    fn planted_diagonal_stays_fixed_while_the_other_swings_in_a_trot_or_turn() {
         let g = game();
-        let tile = 3.2 / 1.48;
-        let hip = Vec3::new(-0.059, 0.28, -0.13);
-        let point = |progress, hip| {
-            let pose = Pose::new("fox", guide(&g), Travel { progress, turn: 0. }, 0., tile);
-            pose.foot(hip) + pose.offset - Vec3::Z * progress * tile
-        };
-        let start = point(0.13, hip);
-        for p in [0.14, 0.16, 0.18, 0.20] {
-            assert!(point(p, hip).abs_diff_eq(start, 0.00001));
-            assert!(point(p, -hip.with_y(-hip.y)).abs_diff_eq(start, 0.00001));
-            assert!(point(p, hip.with_x(-hip.x)).y > 0.04);
+        let lib = library();
+        let scene = super::super::Scene::parse(include_bytes!("../../assets/scene.json")).unwrap();
+        let mut item = guide(&g).clone();
+        for name in ["fox", "stag"] {
+            let tile = scene.cell / scene.planting.animal_scales[name];
+            for turn in [0., 1., -1.] {
+                for mid in [0.5, 1.] {
+                    let mut planted = None;
+                    for phase in [mid - 0.14, mid, mid + 0.14] {
+                        item.yaw = turn * phase * FRAC_PI_4;
+                        let progress = if turn == 0. { phase / 4. } else { 0. };
+                        let pose = Pose::new(name, &item, Travel { progress, turn }, phase, tile);
+                        let rotate = Quat::from_rotation_y(-item.yaw);
+                        let mut sole = Vec::new();
+                        for v in pose.vertices(&lib, name) {
+                            let local = Vec3::from(v.position) + pose.offset;
+                            if local.y.abs() < 0.00001 {
+                                assert_eq!(local.x * local.z > 0., mid == 0.5);
+                                sole.push(rotate * (local - Vec3::Z * progress * tile));
+                            }
+                        }
+                        assert!(!sole.is_empty());
+                        let first = planted.get_or_insert_with(|| sole.clone());
+                        assert_eq!(first.len(), sole.len());
+                        for (a, b) in first.iter().zip(sole) {
+                            assert!(
+                                a.abs_diff_eq(b, 0.00001),
+                                "{name} drift at {phase} with turn {turn}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hind_toes_always_clear_the_forefeet_on_both_sides() {
+        let g = game();
+        let lib = library();
+        let scene = super::super::Scene::parse(include_bytes!("../../assets/scene.json")).unwrap();
+        for name in ["fox", "stag"] {
+            let tile = scene.cell / scene.planting.animal_scales[name];
+            let mut legs = vec![];
+            lib.pose(name, 0., |bone, hip, vertices| {
+                if bone == "leg" {
+                    legs.push((hip, vertices.to_vec()));
+                }
+            })
+            .unwrap();
+            assert_eq!(legs.len(), 4);
+            let mut item = guide(&g).clone();
+            let walk = (0..=128).map(|i| (i as f32 / 128., 0.));
+            let turn = (1..=64).map(|i| (0., i as f32 * FRAC_PI_2 / 64.));
+            for (progress, yaw) in walk.chain(turn) {
+                item.yaw = yaw;
+                let travel = Travel {
+                    progress,
+                    turn: if yaw == 0. { 0. } else { 1. },
+                };
+                let pose = Pose::new(name, &item, travel, 0., tile);
+                let mut front = [f32::NEG_INFINITY; 2];
+                let mut rear = [f32::INFINITY; 2];
+                for (hip, rest) in &legs {
+                    let side = usize::from(hip.x > 0.);
+                    let mut leg = rest.clone();
+                    pose.leg(*hip, &mut leg);
+                    for v in leg {
+                        // The upper thighs merge into the pelvis. Lower legs
+                        // and toes must remain on their own side in a turn.
+                        if v.position[1] < hip.y * 0.6 {
+                            assert!(
+                                hip.x * v.position[0] > 0.,
+                                "{name} crossed midline at {travel:?} yaw {yaw} from {hip:?}: {:?}",
+                                v.position
+                            );
+                        }
+                        if hip.z < 0. {
+                            front[side] = front[side].max(v.position[2]);
+                        } else {
+                            rear[side] = rear[side].min(v.position[2]);
+                        }
+                    }
+                }
+                for side in 0..2 {
+                    let clearance = rear[side] - front[side];
+                    assert!(
+                        clearance > 0.005,
+                        "{name} clearance {clearance} at {travel:?} yaw {yaw}"
+                    );
+                }
+            }
         }
     }
     #[test]
