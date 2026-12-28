@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use bytemuck::{Pod, Zeroable};
 use garden::Game;
+pub mod brook;
 pub mod planting;
 use glam::{
     Vec3,
@@ -13,6 +14,7 @@ pub struct Scene {
     pub version: u8,
     pub unit: String,
     pub planting: planting::Planting,
+    pub brook: brook::Brook,
     pub cell: f32,
     pub eye: f32,
     pub fov: f32,
@@ -135,6 +137,7 @@ impl Scene {
         let s: Self = serde_json::from_slice(b).map_err(|e| format!("scene.json: {e}"))?;
         if s.unit != "m"
             || !s.planting.valid()
+            || !s.brook.valid(s.cell)
             || s.version != 1
             || s.near <= 0.
             || s.cell <= 0.

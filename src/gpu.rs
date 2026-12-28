@@ -395,6 +395,8 @@ impl Renderer {
                 Geometry::new(d, &verts, &indices, false),
             );
         }
+        let (water, triangles) = water_mesh(&scene);
+        geometry.insert("brook".into(), Geometry::new(d, &water, &triangles, false));
         let path = scene.path.map(|position| Point {
             position,
             normal: glam::Vec3::Y.to_array(),
@@ -559,7 +561,7 @@ impl Renderer {
                 if matches!(name.as_str(), "contact" | "spangle") {
                     continue;
                 }
-                if shadow && matches!(name.as_str(), "path" | "pebble" | "spore") {
+                if shadow && matches!(name.as_str(), "path" | "pebble" | "spore" | "brook") {
                     continue;
                 }
                 draw(&mut pass, name, range.clone());
@@ -1027,4 +1029,45 @@ fn occlusion_shades_the_same_vertices_in_each_pose_and_preserves_glints() {
             assert_eq!(p.glow, v.glow);
         }
     }
+}
+#[test]
+fn the_brook_is_a_connected_surface_with_upward_faces() {
+    let s = Scene::parse(include_bytes!("../assets/scene.json")).unwrap();
+    let (vertices, indices) = water_mesh(&s);
+    assert_eq!(
+        vertices.len(),
+        ((s.brook.segments + 1) * (s.brook.strips + 1)) as usize
+    );
+    assert_eq!(
+        indices.len(),
+        (s.brook.segments * s.brook.strips * 6) as usize
+    );
+    for tri in indices.as_chunks::<3>().0 {
+        let [a, b, c] = tri.map(|i| glam::Vec3::from(vertices[i as usize].position));
+        assert!((b - a).cross(c - a).y > 0.);
+    }
+}
+fn water_mesh(s: &Scene) -> (Vec<Point>, Vec<u32>) {
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let b = &s.brook;
+    for x in 0..=b.segments {
+        let u = x as f32 / b.segments as f32;
+        for z in 0..=b.strips {
+            let v = 2. * (z as f32 / b.strips as f32) - 1.;
+            vertices.push(Point {
+                position: b.cross_section(u, v, s.cell).to_array(),
+                normal: glam::Vec3::Y.to_array(),
+                color: [1.; 3],
+                glow: 0.,
+                surface: [u, v, 16.],
+            });
+            if x < b.segments && z < b.strips {
+                let a = x * (b.strips + 1) + z;
+                let next = a + b.strips + 1;
+                indices.extend([a, a + 1, next, next, a + 1, next + 1]);
+            }
+        }
+    }
+    (vertices, indices)
 }

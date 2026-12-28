@@ -368,6 +368,9 @@ impl Scene {
         if distance > self.profiles[profile].detail {
             return;
         }
+        if distance <= 4 {
+            self.brook.place(f, g, cell, self.cell, seed);
+        }
         if g.tile(x, z) == Tile::Path && ((x % 2 == 1 && z % 2 == 0) || (x % 2 == 0 && z % 2 == 1))
         {
             let (dx, dz) = if x % 2 == 1 { (0, 1) } else { (1, 0) };
@@ -446,6 +449,30 @@ mod tests {
                 };
                 assert_eq!(locations(&near), locations(&f), "{name}");
             }
+        }
+    }
+}
+#[test]
+fn the_brook_follows_a_hedge_and_leaves_the_walking_lane_dry() {
+    let scene = Scene::parse(include_bytes!("../../assets/scene.json")).unwrap();
+    let config = garden::Config::parse(include_bytes!("../../assets/world.json")).unwrap();
+    for seed in [7, 26, 51, 87] {
+        let game = Game::new(&config, 1, seed).unwrap();
+        let f = scene.frame(&game, 1., 0, 0., 0.);
+        let Some(brooks) = f.groups.get("brook") else {
+            panic!("no water in {seed}")
+        };
+        for brook in brooks {
+            let p = Vec3::from(brook.point) / scene.cell;
+            let tile = p.round();
+            let delta = p - tile;
+            assert!(delta.length() > scene.border * 0.5 && delta.length() < scene.border);
+            let wall = tile + delta.normalize();
+            assert_eq!(
+                game.tile(wall.x.round() as i32, wall.z.round() as i32),
+                Tile::Wall
+            );
+            assert_eq!(game.tile(tile.x as i32, tile.z as i32), Tile::Path);
         }
     }
 }

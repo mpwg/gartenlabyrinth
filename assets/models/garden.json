@@ -102,7 +102,7 @@
     ]
   },
   "models":{
-    "spore":[{"use":"bud","paint":"nectar","glow":1}],
+    "spore":[{"use":"puff","paint":"nectar","glow":1}],
     "hedge0":[
       {"use":"hedgerow","paint":"juniper","turn":[0,45,0]}
     ],
@@ -133,7 +133,7 @@
     "flowers2":[{"use":"meadow","paint":"cream"}],
     "flowers3":[{"use":"lantern","at":[-0.132,0,0],"repeat":{"count":3,"step":[0.169,0,0],"spread":[0.032,0,0.066],"tilt":[11,132,9],"vary":0.37,"shade":0.09}}],
     "grass":[{"use":"thicket","paint":"mint","size":[0.58,0.65,0.5]}],
-    "pebble":[{"use":"berry","at":[0,0.005,0],"size":[0.127,0.063,0.09],"paint":"ash","repeat":{"count":3,"spread":[0.18,0,0.14],"tilt":[16,120,14],"vary":0.54,"shade":0.18}}],
+    "pebble":[{"use":"lobe","at":[0,0.005,0],"size":[0.127,0.063,0.09],"paint":"ash","repeat":{"count":3,"spread":[0.18,0,0.14],"tilt":[16,120,14],"vary":0.54,"shade":0.18}}],
     "mushroom":[
       {"use":"toadstool","paint":"cap","turn":[3,0,-7],"size":[1.29,1.36,1.29]},
       {"use":"toadstool","at":[-0.35,0,0.09],"turn":[0,13,16],"size":[0.61,0.74,0.61],"paint":"lilac"},

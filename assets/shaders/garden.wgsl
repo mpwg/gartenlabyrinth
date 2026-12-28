@@ -40,6 +40,14 @@ fn vertex(v:In)->Out {
  }else if(o.kind==15u || o.kind==14u){
     let breeze=sin(c.eye.w*1.63+dot(v.origin.xz,vec2f(1.3,1.05)));
     o.p.x+=breeze*(v.p.y+0.07)*v.origin.w*0.047;
+ }else if(o.kind==16u){
+    let u=o.uv.x;
+    var edge=1.;
+    if((o.zone&4u)!=0u){edge*=smoothstep(0.,0.073,u);}
+    if((o.zone&8u)!=0u){edge*=smoothstep(0.,0.073,1.-u);}
+    let waves=sin(dot(o.p.xz,vec2f(18.,-26.))+c.eye.w*3.1)
+              +sin(dot(o.p.xz,vec2f(-29.,-13.))+c.eye.w*2.7);
+    o.p.y+=o.local.y*(waves*0.154-1.6*(1.-edge));
  }else if(o.kind==10u){
     let axis=normalize(c.eye.xyz-v.origin.xyz);
     let tangent=normalize(cross(vec3f(0.,1.,0.),axis));
@@ -155,6 +163,22 @@ fn closest_bank(local:vec2f,mask:u32)->f32{
     occ=0.44+0.56*smoothstep(0.03,0.26,border);
     spec=0.085+0.095*clay;
     gloss=39.;
+ }else if(kind==16u){
+    let flow=o.p.xz+vec2f(0.06,0.12)*c.eye.w;
+    let ripple=vec2f(noise(flow*24.),noise((o.p.zx-flow*0.45)*18.))-0.5;
+    n=normalize(vec3f(ripple.x,1.3,ripple.y));
+    let reflection=reflect(-view,n);
+    let fresnel=0.25+0.65*pow(1.-saturate(dot(n,view)),3.);
+    let grove=noise(reflection.xz*4.2+o.p.xz*2.);
+    let mirror=mix(vec3f(0.18,0.43,0.35),c.sky.rgb,smoothstep(0.27,0.55,grove));
+    let bed=textureSampleGrad(gravel,fabric,path_uv+ripple*0.022,gx,gy).rgb;
+    let lens=pow(1.-abs(noise(flow*19.+ripple*0.81)-0.5),12.);
+    base=mix(bed*vec3f(0.56,0.84,0.94),mirror,fresnel);
+    base+=vec3f(0.12,0.23,0.24)*lens;
+    occ=1.-0.5*smoothstep(0.64,1.,abs(o.uv.y));
+    gloss=132.;spec=1.6;
+    let sparkle=smoothstep(0.66,0.74,grove)*lens;
+    base+=vec3f(1.,0.89,0.68)*sparkle*1.35;
  }else if(kind==2u){
     let tex=textureSampleGrad(boxwood,fabric,wall_uv,wx,wy);
     base=tex.rgb*o.tint.z+tex.rgb*vec3f(0.52,0.58,0.62);
@@ -199,9 +223,13 @@ fn closest_bank(local:vec2f,mask:u32)->f32{
  }else{
     let st=vec2f(o.p.x+o.p.z,o.p.y);
     if(kind==9u){
-        let grit=noise(st*69.)+noise(st*16.);
-        base*=0.63+0.37*grit;
-        occ=0.55+0.45*smoothstep(0.,0.17,o.p.y);
+        let granite=o.p.xz+o.p.y*vec2f(0.61,0.93);
+        let grit=noise(granite*189.)+noise(granite*53.)+noise(granite*31.);
+        let flecks=smoothstep(0.6,0.87,noise(granite*46.)+0.19*n.y);
+        base*=0.57+0.27*grit;
+        base=mix(base,vec3f(0.38,0.49,0.12)*grit*0.68,flecks*0.78);
+        occ=0.33+0.67*smoothstep(0.,0.098,o.p.y);
+        spec=0.16;gloss=45.;
     }else if(kind==12u){
         let timber=noise(st*vec2f(48.,6.)+4.*noise(st*2.));
         base*=0.84+timber*0.32;
