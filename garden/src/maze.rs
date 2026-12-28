@@ -161,6 +161,9 @@ impl Game {
             let yaw = self.random([0., TAU]);
             if self.items.iter().all(|i| i.motion.is_none()) && ANIMALS.contains(&kind) {
                 self.add(kind, start.0, start.1 - 1, self.config.gate.yaw);
+                // Let the visitor meet their first guide before it turns away.
+                self.items.last_mut().unwrap().motion =
+                    Some(Motion::waiting(self.config.animal_pause[1]));
             } else {
                 self.add(kind, x, z, yaw);
             }

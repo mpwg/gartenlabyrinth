@@ -553,6 +553,25 @@ fn a_nearby_animal_guides_along_walkable_paths_to_the_current_goal() {
 }
 
 #[test]
+fn the_guide_waits_for_the_visitor_to_clear_its_landing() {
+    let mut g = game(1, 1);
+    let index = g.items.iter().position(wildlife).unwrap();
+    let z = g.items[index].z;
+    for _ in 0..180 {
+        g.step(1. / 60., 0., 0.);
+        assert_eq!(g.items[index].z, z);
+    }
+    // Step aside into an open side branch.
+    let side = if g.can_stand(g.x + 1., g.z) { 1. } else { -1. };
+    assert!(g.can_stand(g.x + side, g.z));
+    g.x += side;
+    for _ in 0..70 {
+        g.step(1. / 60., 0., 0.);
+    }
+    assert_eq!(g.items[index].z, z + 1.);
+}
+
+#[test]
 fn guides_turn_in_place_then_walk_exactly_one_tile_before_resting() {
     for (dx, dz) in [(0., -1.), (1., 0.), (0., 1.), (-1., 0.)] {
         let mut g = game(47, 1);
@@ -565,6 +584,7 @@ fn guides_turn_in_place_then_walk_exactly_one_tile_before_resting() {
         (guide.x, guide.z) = (x, z);
         guide.yaw = (-dx).atan2(dz);
         let end = (x + dx, z + dz);
+        guide.motion = Some(animals::Motion::default());
         guide.motion.as_mut().unwrap().to = Some(end.0 as usize + end.1 as usize * g.width);
         let mut turns = vec![];
         let mut steps = vec![];
@@ -605,7 +625,12 @@ fn a_saved_turn_resumes_at_the_same_speed_and_older_gardens_start_from_rest() {
     let mut g = game(1, 0);
     let index = g.items.iter().position(wildlife).unwrap();
     assert!(g.items[0].travel().is_none());
-    g.step(1. / 60., 0., 0.);
+    for _ in 0..120 {
+        g.step(1. / 60., 0., 0.);
+        if g.items[index].travel().unwrap().turn != 0. {
+            break;
+        }
+    }
     let first = g.items[index].travel().unwrap();
     assert!(first.turn.abs() > 0.);
     let mut data = serde_json::to_value(&g).unwrap();
@@ -626,8 +651,14 @@ fn a_saved_turn_resumes_at_the_same_speed_and_older_gardens_start_from_rest() {
 #[test]
 fn moving_animals_keep_their_footing_through_a_change_and_save() {
     let mut g = game(33, 0);
-    for _ in 0..30 {
+    for _ in 0..60 {
         g.step(0.1, 0., 0.);
+        if g.items
+            .iter()
+            .any(|i| i.travel().is_some_and(|t| t.progress > 0.35))
+        {
+            break;
+        }
     }
     assert!(
         g.items

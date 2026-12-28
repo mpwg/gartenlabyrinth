@@ -7,7 +7,7 @@
     { "columns": 22, "rows": 22, "loops": 37, "weak":  47, "landmarks": 5, "animals": 32, "mushrooms":  8 },
     { "columns": 39, "rows": 39, "loops": 88, "weak": 131, "landmarks": 5, "animals": 60, "mushrooms": 16 }
   ],
-  "start": { "u": 0.50, "v": 1.0, "yaw": 0.0, "yaw_spread": 0.2, "pitch": -0.035 },
+  "start": { "u": 0.50, "v": 1.0, "yaw": 0.0, "yaw_spread": 0.10, "pitch": -0.073 },
   "gate": { "u": [0.0,1.0], "v": 0.0, "yaw": 3.1415927 },
   "landmarks": ["oak", "fountain", "willow", "statue", "mill"],
   "animals": ["fox", "rabbit", "bird", "squirrel", "frog"],

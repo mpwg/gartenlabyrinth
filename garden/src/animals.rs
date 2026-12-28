@@ -14,6 +14,13 @@ pub(super) struct Motion {
 }
 
 impl Motion {
+    pub(super) fn waiting(pause: f32) -> Self {
+        Self {
+            pause,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn valid(self) -> bool {
         self.pause.is_finite() && self.turn.abs() <= 1.
     }
@@ -144,6 +151,11 @@ impl Game {
                     continue;
                 };
                 if next == usize::MAX || next == at {
+                    continue;
+                }
+                // Wait at the previous landing instead of walking directly
+                // through a stationary visitor, especially at the entrance.
+                if (self.x - (next % w) as f32).hypot(self.z - (next / w) as f32) < 0.48 {
                     continue;
                 }
                 let taken = self.items.iter().any(|other| {
