@@ -133,3 +133,16 @@ impl Camera {
             && clip.y.abs() < clip.w + radius * (1. + vp.row(1).truncate().length())
     }
 }
+
+#[test]
+fn pressure_removes_far_leaves_before_close_coats() {
+    let mut f = Frame::default();
+    f.camera.quality[0] = 720.;
+    let close = Vec3::Z * 2.;
+    let far = Vec3::Z * 8.;
+    assert_eq!(f.lod(far, 0.94), 1);
+    f.detail.pressure = 1.;
+    assert_eq!(f.lod(far, 0.94), 2);
+    assert_eq!(f.lod(close, 0.94), 0);
+    assert_eq!(f.animal_detail(1, "fox", close).0, 0);
+}

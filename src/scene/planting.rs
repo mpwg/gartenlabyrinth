@@ -63,20 +63,22 @@ impl Planting {
         let yaw = r() * TAU;
         f.put("tree", p, size, yaw, 1., b);
         let [height, spread, radius, top] = self.canopy;
+        let lod = f.lod(p + Vec3::Y * height * size, 1.58);
+        // Keep consuming the same random samples: hedge orientation is
+        // seeded from this stream too. Thin opposite pairs in the distance.
+        let mask = [0xff, 0xee, 0x55, 0x11][lod as usize];
         // Intersected, curved boughs around a solid trunk, viewed from either side.
         for k in 0..8 {
             let a = yaw + TAU * k as f32 / 8.;
             let offset = Vec3::new(a.sin() * radius, height + r() * spread, a.cos() * radius);
-            f.put(
-                "boughs",
-                p + offset * size,
-                size * self.crown_width * (0.78 + 0.38 * r()),
-                -a + 0.72 * r(),
-                0.74 + r() * 0.32,
-                b,
-            );
+            let width = size * self.crown_width * (0.78 + 0.38 * r());
+            let angle = -a + 0.72 * r();
+            let tint = 0.74 + r() * 0.32;
+            if mask & (1 << k) != 0 {
+                f.put("boughs", p + offset * size, width, angle, tint, b);
+            }
         }
-        for k in 0..3 {
+        for k in 0..[3, 3, 2, 1][lod as usize] {
             f.put(
                 "boughs",
                 p + Vec3::Y * top * size,
@@ -201,13 +203,14 @@ impl Edge {
         let face =
             |x: f32, y: f32, inset: f32| pos + side * x + Vec3::Y * y + axis * (cell * 0.5 - inset);
         let height = plant.hedge_height;
-        let relief = distance <= plant.relief_range[profile];
+        let lod = f.lod(face(0., height * 0.5, 0.12), 0.94);
+        let relief = distance <= plant.relief_range[profile] && lod <= 1;
         // Draw a stable subset of each hedge as the distance or the profile changes.
         let mut foliage = generator((r() * 16777216.) as u32);
-        let count = plant.tufts[profile];
+        let count = (plant.tufts[profile] * [4, 4, 3, 2][lod as usize]).div_ceil(4);
         let golden = 0.618_034;
         let phase = foliage();
-        if distance <= 3 {
+        if distance <= 3 && lod < 3 {
             let mut drape = generator((phase * 16777216.) as u32);
             if drape() < 0.49 {
                 let center = (drape() - 0.5) * 1.95;
@@ -229,7 +232,7 @@ impl Edge {
                 }
             }
             // Fine blades overlap the border between gravel, ferns and stones.
-            let blades = [22, 10, 15][profile];
+            let blades = [22, 10, 15][profile] * [4, 3, 1, 0][lod as usize] / 4;
             for i in 0..blades {
                 let along = ((i as f32 * golden + phase).fract() - 0.5) * cell;
                 let inset = drape() * 0.36 + 0.43;
@@ -274,7 +277,7 @@ impl Edge {
             return;
         }
         let mut foliage = generator((r() * 16777216.) as u32);
-        for i in 0..count * if distance <= 2 { 4 } else { 2 } {
+        for i in 0..count * [4, 3, 2, 1][lod as usize] {
             let along = ((phase + golden * i as f32).fract() - 0.5) * cell;
             let sprig = face(along, foliage() * height, 0.02 + 0.14 * foliage());
             let angle = yaw + 1.84 * foliage() - 0.92;
@@ -591,6 +594,8 @@ mod tests {
         let c = garden::Config::parse(include_bytes!("../../assets/world.json")).unwrap();
         let g = Game::new(&c, 1, 7).unwrap();
         let mut f = Frame::default();
+        f.camera.eye = [g.x * s.cell, 1.37, g.z * s.cell, 0.];
+        f.camera.quality[0] = 475.;
         for biome in 0..2 {
             let mut k = g.seed as u32;
             Edge {

@@ -9,6 +9,7 @@ use std::{collections::BTreeMap, mem::size_of, sync::Arc};
 use topiary::Library;
 use wgpu::{util::DeviceExt, *};
 use winit::window::Window;
+mod budget;
 mod fauna;
 mod occlusion;
 mod pipeline;
@@ -40,7 +41,9 @@ impl Context {
             ..Default::default()
         }))
         .map_err(|e| e.to_string())?;
+        let timestamps = adapter.features() & Features::TIMESTAMP_QUERY;
         let mut desc = DeviceDescriptor {
+            required_features: timestamps,
             required_limits: Limits::downlevel_defaults().using_resolution(adapter.limits()),
             ..Default::default()
         };
@@ -66,6 +69,7 @@ impl Context {
         let (device, queue) = match rt_device {
             Some(pair) => pair,
             None => pollster::block_on(adapter.request_device(&DeviceDescriptor {
+                required_features: timestamps,
                 required_limits: Limits::downlevel_defaults().using_resolution(adapter.limits()),
                 ..Default::default()
             }))
@@ -174,6 +178,7 @@ fn points(vertices: &[topiary::Vertex], name: &str, access: &[f32]) -> Vec<Point
         .collect()
 }
 struct Geometry {
+    radius: f32,
     vertices: Buffer,
     indices: Buffer,
     count: u32,
@@ -190,6 +195,12 @@ impl Geometry {
             })
         };
         Self {
+            // Include wind displacement and the animated envelope.
+            radius: verts
+                .iter()
+                .map(|p| glam::Vec3::from(p.position).length())
+                .fold(0., f32::max)
+                * if animated { 1.6 } else { 1.22 },
             vertices: make(
                 bytemuck::cast_slice(verts),
                 BufferUsages::VERTEX | BufferUsages::COPY_DST,
@@ -373,6 +384,8 @@ struct Renderer {
     ctx: Context,
     profile: usize,
     detail: crate::scene::Detail,
+    budget: budget::Budget,
+    timer: Option<budget::Timer>,
     scene: Scene,
     library: Library,
     geometry: BTreeMap<String, Geometry>,
@@ -562,10 +575,13 @@ impl Renderer {
                 "Metal-Raytracing wird für diesen Test benötigt"
             );
         }
+        let timer = budget::Timer::new(&ctx);
         Ok(Self {
             ctx,
             profile,
             detail: Default::default(),
+            budget: Default::default(),
+            timer,
             scene,
             library,
             geometry,
@@ -588,6 +604,7 @@ impl Renderer {
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(&frame.camera));
         let mut records: Vec<Placement> = Vec::new();
         let mut batches = Vec::new();
+        let mut casters = Vec::new();
         let mut moving = Vec::new();
         let pose = frame.camera.eye[3].to_bits();
         let use_rt = self
@@ -602,6 +619,13 @@ impl Renderer {
                 for ((pose, instance), &(level, pixels)) in
                     poses.iter().zip(group).zip(&frame.levels[&name])
                 {
+                    if !frame.camera.visible(instance.point, 1.6 * instance.scale)
+                        && glam::Vec3::from(instance.point)
+                            .distance_squared(glam::Vec3::from_slice(&frame.camera.eye))
+                            > 8. * 8.
+                    {
+                        continue;
+                    }
                     let start = records.len() as u32;
                     let base = Some(moving.len() as i32);
                     let key = fauna::key(&name, level);
@@ -613,7 +637,7 @@ impl Renderer {
                         pixels,
                     );
                     records.push(instance);
-                    batches.push((key, start..start + 1, base));
+                    batches.push((key, start..start + 1, base, start + 1));
                 }
                 continue;
             }
@@ -630,9 +654,26 @@ impl Renderer {
                 );
                 model.pose = Some(pose);
             }
+            // The camera and sunlight see different instances. Keep nearby
+            // off-screen casters, but exclude them from the colour pass.
             let start = records.len() as u32;
-            records.extend(group);
-            batches.push((name, start..records.len() as u32, None));
+            for instance in group {
+                let r = model.radius * instance.scale + 0.24;
+                if frame.camera.visible(instance.point, r) {
+                    records.push(instance);
+                } else if !matches!(
+                    name.as_str(),
+                    "contact" | "wisp" | "spangle" | "brook" | "ford" | "path" | "pebble" | "spore"
+                ) && frame.camera.visible(instance.point, r + 4.)
+                {
+                    casters.push(instance);
+                }
+            }
+            let end = records.len() as u32;
+            if start != end || !casters.is_empty() {
+                records.append(&mut casters);
+                batches.push((name, start..end, None, records.len() as u32));
+            }
         }
         let instance_data = self.instances.upload(ctx, &records);
         let actors = (!moving.is_empty()).then(|| self.actors.upload(ctx, &moving));
@@ -659,6 +700,11 @@ impl Renderer {
                 label: Some(if shadow { "Schatten" } else { "Garten" }),
                 color_attachments: if shadow { &[] } else { &colors },
                 depth_stencil_attachment: Some(depth),
+                timestamp_writes: if shadow {
+                    self.timer.as_ref().and_then(|t| t.writes(true))
+                } else {
+                    None
+                },
                 ..Default::default()
             });
             if shadow {
@@ -681,7 +727,7 @@ impl Renderer {
                 pass.set_index_buffer(g.indices.slice(..), IndexFormat::Uint32);
                 pass.draw_indexed(0..g.count, base.unwrap_or(0), range);
             };
-            for (name, range, base) in &batches {
+            for (name, range, base, shadow_end) in &batches {
                 if matches!(name.as_str(), "contact" | "spangle" | "wisp") {
                     continue;
                 }
@@ -696,12 +742,15 @@ impl Renderer {
                 {
                     continue;
                 }
-                draw(&mut pass, name, range.clone(), *base);
+                let end = if shadow { *shadow_end } else { range.end };
+                if end > range.start {
+                    draw(&mut pass, name, range.start..end, *base);
+                }
             }
             if !shadow {
                 if use_rt {
                     self.reflections.as_ref().unwrap().pass.set(&mut pass);
-                    for (name, range, base) in &batches {
+                    for (name, range, base, _) in &batches {
                         if matches!(name.as_str(), "brook" | "ford") {
                             draw(&mut pass, name, range.clone(), *base);
                         }
@@ -710,7 +759,7 @@ impl Renderer {
                 self.sky.set(&mut pass);
                 pass.draw(0..3, 0..1);
                 self.light_fx.set(&mut pass);
-                for (name, range, base) in &batches {
+                for (name, range, base, _) in &batches {
                     if matches!(name.as_str(), "contact" | "spangle" | "wisp") {
                         draw(&mut pass, name, range.clone(), *base);
                     }
@@ -730,7 +779,19 @@ impl Renderer {
         let size = self.targets.size;
         let [w, h, _] = s.layout.view(size);
         if let Some((g, stride, surge)) = s.render_game() {
-            self.detail.begin(g.seed, size[1], self.profile, 0.);
+            if s.page == crate::session::Page::Play {
+                let previous = self.budget.scale();
+                let gpu = self.timer.as_mut().and_then(budget::Timer::sample);
+                self.budget
+                    .update(s.frame_interval_ms, s.frame_budget_ms, gpu);
+                if previous != self.budget.scale() {
+                    let mut q = self.scene.profiles[self.profile];
+                    q.scale *= self.budget.scale();
+                    self.targets = Targets::new(&self.ctx, &self.ui, size, q);
+                }
+            }
+            self.detail
+                .begin(g.seed, size[1], self.profile, self.budget.pressure());
             let frame = self.scene.compose(
                 g,
                 w / h,
@@ -750,6 +811,11 @@ impl Renderer {
             let verts = self.ui.stream.upload(&self.ctx, &overlay.vertices);
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 label: Some("Menü"),
+                timestamp_writes: if play {
+                    self.timer.as_ref().and_then(|t| t.writes(false))
+                } else {
+                    None
+                },
                 color_attachments: &[Some(attachment(out, None))],
                 ..Default::default()
             });
@@ -765,6 +831,9 @@ impl Renderer {
             );
             pass.set_vertex_buffer(0, verts.slice(..));
             pass.draw(0..overlay.vertices.len() as u32, 0..1);
+        }
+        if play && let Some(timer) = &mut self.timer {
+            timer.finish(&mut encoder);
         }
         self.ctx.queue.submit([encoder.finish()]);
         Ok(overlay)
@@ -836,6 +905,7 @@ impl Display {
         self.config.height = size[1];
         self.surface.configure(&self.r.ctx.device, &self.config);
         if size != self.r.targets.size {
+            self.r.budget = budget::Budget::default();
             self.r.targets = Targets::new(
                 &self.r.ctx,
                 &self.r.ui,
@@ -908,6 +978,15 @@ impl Renderer {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(102);
+            if let Ok(value) = std::env::var("GARTEN_BLOOM") {
+                let seconds: f32 = value
+                    .parse()
+                    .map_err(|_| "GARTEN_BLOOM erwartet Sekunden")?;
+                let mut world = serde_json::to_value(&s.config).map_err(|e| e.to_string())?;
+                world["change_seconds"] = serde_json::json!([seconds, seconds]);
+                s.config = Config::parse(&serde_json::to_vec(&world).unwrap())?;
+            }
+            s.duration = r.scene.swirl.duration;
             let mut game = Game::new(&s.config, 1, seed)?;
             let setting = |key| {
                 std::env::var(key)
