@@ -667,9 +667,9 @@ mod tests {
 
     #[test]
     fn early_system_redraws_never_push_the_next_frame_past_one_interval() {
-        let now=Instant::now();
-        let early=deadline(now+Duration::from_millis(8),now,50);
-        assert!(early<=now+Duration::from_millis(20));
+        let now = Instant::now();
+        let early = deadline(now + Duration::from_millis(8), now, 50);
+        assert!(early <= now + Duration::from_millis(20));
     }
 
     #[test]
@@ -692,8 +692,11 @@ mod tests {
         assert_eq!(app.session.page, Page::Size);
         assert_eq!(app.route(size, click()), None);
         // The pointer is still at this position when the following menu appears.
-        let l=&app.session.layout;
-        app.input.overlay.hits.push(([l.margin,l.menu_y,l.menu_width,l.row],Action::New(1)));
+        let l = &app.session.layout;
+        app.input
+            .overlay
+            .hits
+            .push(([l.margin, l.menu_y, l.menu_width, l.row], Action::New(1)));
         assert_eq!(app.route(size, click()), Some(Action::New(1)));
     }
 
@@ -772,13 +775,13 @@ mod tests {
     fn cancelling_a_swipe_discards_unapplied_camera_motion() {
         let mut s = playing();
         let mut input = Input::default();
-        let size=s.layout.design.map(|n|n as u32);
-        let mut pos=s.layout.action;
-        input.touch(&mut s,size,touch(2, Started,pos));
-        pos[0]-=s.layout.stick_radius;
-        input.touch(&mut s,size,touch(2, Moved,pos));
-        input.touch(&mut s,size,touch(2, Cancelled,pos));
-        assert_eq!(s.controls.step(),[0.;4]);
+        let size = s.layout.design.map(|n| n as u32);
+        let mut pos = s.layout.action;
+        input.touch(&mut s, size, touch(2, Started, pos));
+        pos[0] -= s.layout.stick_radius;
+        input.touch(&mut s, size, touch(2, Moved, pos));
+        input.touch(&mut s, size, touch(2, Cancelled, pos));
+        assert_eq!(s.controls.step(), [0.; 4]);
     }
 
     #[test]

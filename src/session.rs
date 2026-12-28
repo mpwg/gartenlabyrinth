@@ -35,6 +35,8 @@ pub enum Cue {
     Magic,
     Pickup,
     Unlock,
+    Bird,
+    Frog,
 }
 pub struct Session {
     pub page: Page,
@@ -54,6 +56,7 @@ pub struct Session {
     pending: Option<u32>,
     clock: f64,
     autosave: f32,
+    next_call: f32,
     pub turn_keys: [bool; 4],
     pub keys: [bool; 4],
 }
@@ -77,6 +80,7 @@ impl Session {
             pending: None,
             clock: 0.,
             autosave: 0.,
+            next_call: 0.,
             turn_keys: [false; 4],
             keys: [false; 4],
         }
@@ -147,6 +151,7 @@ impl Session {
             self.game = None;
             self.surge = 0.;
             self.stride = 0.;
+            self.next_call = 0.;
             self.autosave = 0.;
         }
         self.page = next;
@@ -228,6 +233,20 @@ impl Session {
             self.surge = self.duration;
             self.cue = Cue::Magic
         }
+        if self.cue == Cue::Quiet && g.elapsed >= self.next_call {
+            self.next_call = g.elapsed + 0.4;
+            if let Some((kind, _)) = g
+                .items
+                .iter()
+                .filter(|i| matches!(i.kind.as_str(), "bird" | "frog"))
+                .map(|i| (i.kind.as_str(), (i.x - g.x).hypot(i.z - g.z)))
+                .filter(|(_, r)| *r < 2.1)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+            {
+                self.cue = if kind == "bird" { Cue::Bird } else { Cue::Frog };
+                self.next_call = g.elapsed + 11.;
+            }
+        }
         let won = self.game.as_ref().is_some_and(|g| g.won);
         let changed = note.is_some();
         if let Some(text) = note {
@@ -301,6 +320,26 @@ mod tests {
         assert_ne!(id, a);
     }
     #[test]
+    fn nearby_animals_call_only_occasionally() {
+        for (kind, cue) in [("bird", Cue::Bird), ("frog", Cue::Frog)] {
+            let mut s = session();
+            let mut g = Game::new(&s.config, 0, 42).unwrap();
+            let i = g.items.iter().find(|it| it.kind == kind).unwrap();
+            g.x = i.x;
+            g.z = i.z;
+            s.page = Page::Play;
+            s.game = Some(g);
+            let mut calls = 0;
+            for _ in 0..120 {
+                s.tick(1. / 60.);
+                if std::mem::take(&mut s.cue) == cue {
+                    calls += 1
+                }
+            }
+            assert_eq!(calls, 1, "{kind}");
+        }
+    }
+    #[test]
     fn motion_is_frame_rate_independent() {
         let mut a = playing();
         let mut b = playing();
@@ -334,3 +373,6 @@ fn won_game_leaves_no_effects_when_choosing_another_size() {
     assert!(s.game.is_none());
     assert_eq!(s.surge, 0.);
 }
+
+#[cfg(test)]
+mod replay;

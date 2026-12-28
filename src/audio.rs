@@ -63,7 +63,7 @@ impl Audio {
     }
 }
 
-const EFFECTS: [(Cue, f32); 7] = [
+const EFFECTS: [(Cue, f32); 9] = [
     (Cue::Click, 0.036),
     (Cue::Step, 0.2),
     (Cue::Pickup, 0.23),
@@ -71,6 +71,8 @@ const EFFECTS: [(Cue, f32); 7] = [
     (Cue::Saw, 0.86),
     (Cue::Magic, 1.65),
     (Cue::Bell, 2.2),
+    (Cue::Bird, 0.16),
+    (Cue::Frog, 0.42),
 ];
 
 // A single atomic word conveys the entire message. The callback never needs a lock
@@ -171,6 +173,16 @@ fn effect(cue: Cue, t: f32, progress: f32, grit: f32, rustle: f32) -> f32 {
     let decay = (1. - progress).powi(2) * (t * 750.).min(1.);
     match cue {
         Cue::Quiet => 0.,
+        Cue::Bird => {
+            let chirp = TAU * t * (3860. - 1060. * progress) + 0.48 * ring(47.);
+            (TAU * 0.5 * progress).sin() * (0.023 * chirp.sin() + 0.002 * grit)
+        }
+        Cue::Frog => {
+            let pulse = 0.56 + 0.44 * ring(35. - 5. * progress);
+            let throat = TAU * t * (235. - 26. * progress) + 0.35 * ring(33.) + 0.3 * rustle;
+            let croak = 0.028 * throat.sin() + 0.015 * (3. * throat).sin() + 0.007 * grit;
+            (TAU * 0.5 * progress).sin() * pulse * croak
+        }
         Cue::Click => decay * (0.065 * ring(622.) + 0.035 * grit),
         Cue::Step => {
             let heel = ring(116. - t * 280.) * decay;
@@ -224,6 +236,54 @@ mod tests {
 
     fn rms(samples: &[f32]) -> f32 {
         (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt()
+    }
+
+    fn call(cue: Cue, ms: usize) -> Vec<f32> {
+        let signals = Signals::default();
+        signals.play(cue);
+        let mut out = vec![0.; 550 * ms];
+        Mixer::new((ms * 1000) as u32).render(&signals, &mut out, 1);
+        out
+    }
+
+    // A small hysteresis ignores zero crossings of the underlying breeze.
+    fn cycles(samples: &[f32]) -> usize {
+        let mut count = 0;
+        let mut low = false;
+        for &sample in samples {
+            if sample < -0.007 {
+                low = true;
+            } else if low && sample > 0.007 {
+                count += 1;
+                low = false;
+            }
+        }
+        count
+    }
+
+    #[test]
+    fn bird_makes_a_short_soft_downward_chirp() {
+        for ms in [32, 48] {
+            let out = call(Cue::Bird, ms);
+            let early = cycles(&out[30 * ms..70 * ms]);
+            let late = cycles(&out[90 * ms..130 * ms]);
+            assert!(early > late + 15 && late > 60, "{early} then {late} cycles");
+            assert!((0.01..0.025).contains(&rms(&out[40 * ms..110 * ms])));
+            assert!(rms(&out[210 * ms..]) < 0.009);
+        }
+    }
+
+    #[test]
+    fn frog_makes_a_low_pulsing_croak() {
+        for ms in [32, 48] {
+            let out = call(Cue::Frog, ms);
+            let body = &out[120 * ms..270 * ms];
+            assert!((12..100).contains(&cycles(body)));
+            assert!(body.chunks_exact(6 * ms).any(|s| rms(s) > 0.015));
+            assert!(body.chunks_exact(6 * ms).any(|s| rms(s) < 0.009));
+            assert!(rms(body) < 0.025);
+            assert!(rms(&out[480 * ms..]) < 0.009);
+        }
     }
 
     #[test]

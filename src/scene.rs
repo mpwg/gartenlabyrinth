@@ -189,6 +189,31 @@ impl Scene {
                 };
                 let tint = 0.88 + r() * 0.22;
                 let tile = g.tile(x, z);
+                if g.won && z == 0 && g.items.iter().any(|i| i.kind == "gate" && i.x == x as f32) {
+                    for step in 0..radius {
+                        let lane = pos - Vec3::Z * self.cell * (step as f32);
+                        f.put("path", lane, self.cell, 0., 1., b);
+                        for sign in [-1., 1.] {
+                            f.put(
+                                "tree",
+                                lane + Vec3::X * self.cell * sign,
+                                1.,
+                                r() * TAU,
+                                tint,
+                                b,
+                            );
+                            f.put(
+                                "path",
+                                lane + Vec3::X * self.cell * sign,
+                                self.cell,
+                                0.,
+                                1.,
+                                b,
+                            );
+                        }
+                    }
+                    continue;
+                }
                 if tile == Tile::Wall {
                     if r() < self.tree_chance {
                         f.put("tree", pos, 0.84 + 0.46 * r(), r() * TAU, tint, b)
@@ -292,12 +317,7 @@ impl Scene {
         let visitor = if sample(g.seed as u32 ^ 0x5be5309a) < self.rare_chance {
             g.items
                 .iter()
-                .find(|i| {
-                    matches!(
-                        i.kind.as_str(),
-                        "fox" | "frog" | "squirrel" | "rabbit" | "bird"
-                    )
-                })
+                .find(|i| matches!(i.kind.as_str(), "fox" | "squirrel" | "rabbit"))
                 .map(|i| i.id)
         } else {
             None
@@ -312,6 +332,8 @@ impl Scene {
             f.put(
                 if Some(i.id) == visitor {
                     "stag"
+                } else if g.won && i.kind == "gate" {
+                    "open_gate"
                 } else {
                     &i.kind
                 },
@@ -445,4 +467,33 @@ mod discoveries {
             after.groups["spore"][0].point
         );
     }
+}
+#[test]
+fn finishing_a_garden_removes_the_locked_gate_and_opens_the_view() {
+    let c = garden::Config::parse(include_bytes!("../assets/world.json")).unwrap();
+    let mut g = Game::new(&c, 0, 9).unwrap();
+    let gate = g.items.iter().find(|i| i.kind == "gate").unwrap();
+    g.x = gate.x;
+    g.z = gate.z;
+    let s = Scene::parse(include_bytes!("../assets/scene.json")).unwrap();
+    assert!(s.frame(&g, 1., 0, 0., 0.).groups.contains_key("gate"));
+    g.won = true;
+    let f = s.frame(&g, 1., 0, 0., 0.);
+    assert!(!f.groups.contains_key("gate"));
+    assert!(f.groups.contains_key("open_gate"));
+    let lib = topiary::Library::load(|path| {
+        std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("assets")
+                .join(path),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .unwrap();
+    let arch = lib.mesh("open_gate", 0.).unwrap();
+    assert!(
+        arch.vertices
+            .iter()
+            .all(|v| v.position[1] > s.eye || v.position[0].abs() > s.cell * 0.18)
+    );
 }
