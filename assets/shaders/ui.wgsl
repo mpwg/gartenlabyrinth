@@ -35,7 +35,7 @@ fn halo(uv:vec2f,delta:vec2f)->vec3f{
     let angle=f32(i)*2.399963;
     bloom+=halo(v.uv,step*vec2f(cos(angle),sin(angle))*(0.42+0.32*f32(i)));
  }
- rgb+=vec3f(1.,0.89,0.68)*bloom*0.022;
+ rgb+=vec3f(1.,0.85,0.6)*bloom*0.025*(1.-0.81*rgb);
  }
  }else if(radius<0.){a*=mask;}
  else{a*=1.-smoothstep(-0.65,0.65,distance);}

@@ -107,7 +107,7 @@ impl Planting {
                 if (k + 1) % 3 == 0 {
                     f.put(
                         "briar",
-                        foot + normal * side * thickness * 0.42,
+                        foot + normal * side * thickness * 0.68,
                         0.78 + r() * 0.44,
                         angle + r() * 0.6 - 0.3,
                         1.,
@@ -123,7 +123,7 @@ impl Planting {
                 if k % 3 == 2 {
                     f.put(
                         "briar",
-                        corner + (normal - across * side) * thickness * 0.36,
+                        corner + (normal - across * side) * thickness * 0.48,
                         0.86 + r() * 0.4,
                         toward,
                         1.,
@@ -250,7 +250,7 @@ impl Edge {
                 f.put("laurel", spot + axis * 0.11, scale * 2.15, angle, 0.96, b);
                 f.put(
                     if rose { "briar" } else { "lacecap" },
-                    spot - axis * 0.074,
+                    spot - axis * 0.106,
                     scale * 2.42,
                     angle,
                     tint,
@@ -473,6 +473,21 @@ fn the_brook_follows_a_hedge_and_leaves_the_walking_lane_dry() {
                 Tile::Wall
             );
             assert_eq!(game.tile(tile.x as i32, tile.z as i32), Tile::Path);
+        }
+    }
+}
+#[test]
+fn the_roses_clear_the_arched_leaf_canopy() {
+    let scene = Scene::parse(include_bytes!("../../assets/scene.json")).unwrap();
+    let mut frame = Frame::default();
+    let [_, spring, thickness] = scene.planting.arch;
+    scene
+        .planting
+        .arch(&mut frame, Vec3::ZERO, 0., 0, &mut generator(42));
+    for rose in &frame.groups["briar"] {
+        if rose.point[1] > spring {
+            let outer = rose.point[2].abs() - thickness;
+            assert!(outer > thickness * 0.56, "rose overlaps the leaves");
         }
     }
 }

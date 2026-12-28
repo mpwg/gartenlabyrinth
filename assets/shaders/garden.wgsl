@@ -97,6 +97,10 @@ fn noise(st:vec2f)->f32{
  let i=floor(st);let f=fract(st);let u=f*f*(3.-2.*f);
  return mix(mix(hash(i),hash(i+vec2f(1.,0.)),u.x),mix(hash(i+vec2f(0.,1.)),hash(i+1.),u.x),u.y);
 }
+fn stone_grain(p:vec3f,n:vec3f)->f32{
+ let weights=n*n;
+ return dot(weights,vec3f(noise(p.zy),noise(p.xz),noise(p.xy)));
+}
 fn sunlit(p:vec3f,n:vec3f)->f32{
  let pos=c.light*vec4f(p+n*c.blade.w,1.);
  let uv=pos.xy*vec2f(0.5,-0.5)+0.5;
@@ -223,11 +227,10 @@ fn closest_bank(local:vec2f,mask:u32)->f32{
  }else{
     let st=vec2f(o.p.x+o.p.z,o.p.y);
     if(kind==9u){
-        let granite=o.p.xz+o.p.y*vec2f(0.61,0.93);
-        let grit=noise(granite*189.)+noise(granite*53.)+noise(granite*31.);
-        let flecks=smoothstep(0.6,0.87,noise(granite*46.)+0.19*n.y);
-        base*=0.57+0.27*grit;
-        base=mix(base,vec3f(0.38,0.49,0.12)*grit*0.68,flecks*0.78);
+        let grit=stone_grain(o.p*151.,n)+stone_grain(o.p*74.,n)+stone_grain(o.p*31.,n);
+        let flecks=smoothstep(0.68,0.88,stone_grain(o.p*24.,n)+0.13*n.y);
+        base*=0.56+0.25*grit;
+        base=mix(base,vec3f(0.38,0.49,0.12)*grit*0.68,flecks*0.68);
         occ=0.33+0.67*smoothstep(0.,0.098,o.p.y);
         spec=0.16;gloss=45.;
     }else if(kind==12u){
@@ -240,6 +243,13 @@ fn closest_bank(local:vec2f,mask:u32)->f32{
         gloss=46.;spec=0.24;
         if(emission>0.6){
             base=mix(base,vec3f(1.,0.74,0.22),0.38);
+        }
+        if(emission>0.6 && o.local.y>2.){
+            // Preserve the ridges on sunlit gills under the large caps.
+            let fold=smoothstep(0.76,0.98,emission);
+            let edge=smoothstep(0.3,1.,abs(n.y));
+            let patina=0.82+0.17*silk;
+            base=mix(vec3f(0.77,0.26,0.115),vec3f(1.,0.76,0.23),fold*0.68+edge*0.32)*patina;
         }
     }else if(kind==14u || kind==15u){
         // A fine grain along the petal and a warmer, translucent edge.
@@ -260,9 +270,9 @@ fn closest_bank(local:vec2f,mask:u32)->f32{
             occ=0.74+0.25*smoothstep(-0.15,0.22,o.local.y);
         }else{
             let pink=smoothstep(0.,0.38,base.r-base.b);
-            base=mix(base,vec3f(1.,0.82,0.75),pink*(0.08+0.22*rim));
+            base=mix(base,vec3f(1.,0.82,0.75),pink*(0.10+0.29*rim));
             base+=vec3f(0.1,0.065,0.08)*rim;
-            occ=0.77+0.23*smoothstep(-0.04,0.09,o.local.z);
+            occ=0.85+0.24*smoothstep(-0.04,0.09,o.local.z);
             transmission=0.7;
             spec=0.13;
             gloss=26.;
@@ -276,7 +286,7 @@ fn closest_bank(local:vec2f,mask:u32)->f32{
  let bounce=ambient*(0.94+0.1*n.y)+vec3f(0.11,0.064,0.012)*max(-n.y,0.);
  let warmth=vec3f(1.,0.84,0.52);
  let sheen=spec*pow(max(0.,dot(n,half_v)),gloss);
- var lit=base*occ*(bounce+warmth*sunlight*(0.78*facing+0.72*backlit+thin));
+ var lit=base*occ*(bounce+warmth*sunlight*(0.74*facing+0.72*backlit+thin));
  lit+=warmth*(sunlight*sheen+0.064*backlit);
  if(kind==8u){
     let edge=pow(1.-saturate(dot(n,view)),2.65);
@@ -299,7 +309,7 @@ fn closest_bank(local:vec2f,mask:u32)->f32{
         lamp_light+=falloff*falloff*(0.15+1.23*diffuse);
     }
  }
- lit+=vec3f(1.,0.59,0.17)*lamp_light*(0.21+0.83*base);
+ lit+=vec3f(1.,0.54,0.15)*lamp_light*(0.17+0.68*base)*select(1.,0.34,kind==13u);
  let beam=pow(max(0.,dot(ray/r,sun)),10.);
  lit=mix(lit,base*1.22,saturate(emission));
  lit+=warmth*(beam*0.15+emission*emission*0.11);
@@ -320,6 +330,9 @@ fn closest_bank(local:vec2f,mask:u32)->f32{
  let mist=smoothstep(0.07,1.,r/c.sun.w);
  lit=mix(lit,c.haze.rgb,mist);
  lit=mix(lit,vec3f(1.,0.88,0.54),0.16*c.sky.w);
+ // Roll off the highlights on white fur and the lantern glass before storage.
+ let highlight=max(lit-0.8,vec3f(0.));
+ lit=min(lit,vec3f(0.8))+0.2*(1.-exp(-5.*highlight));
  return vec4f(lit,1.);
 }
 
@@ -332,9 +345,10 @@ struct Sky{@builtin(position) p:vec4f,@location(0) d:vec3f}
 @fragment fn clouds(v:Sky)->@location(0) vec4f{
  let d=normalize(v.d);let sun=max(0.,dot(d,c.sun.xyz));
  let plane=d.xz/max(0.09,d.y)+c.eye.w*0.002;
- let cloud=noise(plane*1.5)*0.56+noise(plane*3.4)*0.28+noise(plane*9.)*0.12+noise(plane*19.)*0.04;
+ let cloud=noise(plane*1.7)*0.42+noise(plane*4.4)*0.32+noise(plane*9.)*0.156+noise(plane*21.)*0.074+noise(plane*45.)*0.03;
  var s=mix(c.haze.rgb,c.sky.rgb,smoothstep(-0.09,0.46,d.y));
- s=mix(s,vec3f(1.,0.985,0.953),smoothstep(0.54,0.69,cloud)*smoothstep(0.,0.34,d.y));
- s+=vec3f(1.,0.85,0.51)*(0.47*pow(sun,16.)+pow(sun,560.));
+ let vapor=mix(vec3f(0.74,0.83,0.97),vec3f(1.,0.97,0.89),smoothstep(0.58,0.79,cloud));
+ s=mix(s,vapor,smoothstep(0.52,0.72,cloud)*smoothstep(0.,0.34,d.y));
+ s+=vec3f(1.,0.85,0.51)*(0.32*pow(sun,16.)+pow(sun,560.));
  return vec4f(s,1.);
 }

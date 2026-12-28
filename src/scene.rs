@@ -126,13 +126,52 @@ impl Scene {
             .iter()
             .chain(self.aura.keys())
             .chain(self.lights.keys())
+            .chain(self.planting.animal_scales.keys())
+            .map(String::as_str)
+            .chain([
+                "briar",
+                "lacecap",
+                "laurel",
+                "rose_arch",
+                "daisies",
+                "mossrock",
+                "giant_cap",
+                "garden_lamp",
+                "honeycaps",
+                "petals",
+                "spore",
+                "grass",
+                "pebble",
+                "tree",
+            ])
         {
-            if !names.contains(id) {
+            if !names.iter().any(|name| name == id) {
                 return Err(format!("scene.json: Modell {id} fehlt im Katalog"));
+            }
+        }
+        for id in [
+            "sprig", "blush", "blue", "fern", "boughs", "contact", "spangle",
+        ] {
+            if !self.planting.sprays.iter().any(|s| s.name == id) {
+                return Err(format!("scene.json: Oberfläche {id} fehlt"));
             }
         }
         Ok(())
     }
+
+    fn atmosphere(&self, g: &Game, surge: f32) -> ([f32; 4], [f32; 4]) {
+        let x = g.x.floor() as i32;
+        let z = g.z.floor() as i32;
+        let blend = |values: [glam::Vec4; 4]| {
+            let row = |z| values[g.biome(x, z)].lerp(values[g.biome(x + 1, z)], g.x.fract());
+            row(z).lerp(row(z + 1), g.z.fract()).to_array()
+        };
+        let sky = self.sky.map(|rgb| Vec3::from(rgb).extend(surge));
+        let haze =
+            std::array::from_fn(|i| Vec3::from(self.haze[i]).extend(if i == 3 { 1. } else { 0. }));
+        (blend(sky), blend(haze))
+    }
+
     pub fn parse(b: &[u8]) -> Result<Self, String> {
         let s: Self = serde_json::from_slice(b).map_err(|e| format!("scene.json: {e}"))?;
         if s.unit != "m"
@@ -185,16 +224,15 @@ impl Scene {
         ) * view::look_at_mat4(focus + sun * span, focus, Vec3::Y);
         let (px, pz) = (g.x.round() as i32, g.z.round() as i32);
         let biome = g.biome(px, pz);
+        let (sky, haze) = self.atmosphere(g, surge);
         f.camera = Camera {
             vp: vp.to_cols_array_2d(),
             inv: vp.inverse().to_cols_array_2d(),
             light: light.to_cols_array_2d(),
             eye: eye.extend(g.elapsed).to_array(),
             sun: sun.extend(far).to_array(),
-            sky: Vec3::from(self.sky[biome]).extend(surge).to_array(),
-            haze: Vec3::from(self.haze[biome])
-                .extend(if biome == 3 { 1. } else { 0. })
-                .to_array(),
+            sky,
+            haze,
             dirt: Vec3::from(self.dirt).extend(self.cell).to_array(),
             lamps: Default::default(),
             blade: Vec3::from(self.blade).extend(self.clipping).to_array(),
@@ -323,7 +361,10 @@ impl Scene {
                     f.put(
                         "spore",
                         pos + offset,
-                        a.size * 0.41 * (phase * TAU * 0.5).sin(),
+                        a.size
+                            * 0.29
+                            * (phase * TAU * 0.5).sin()
+                            * eye.distance(pos + offset).min(1.),
                         turn,
                         1.,
                         b,
@@ -368,7 +409,7 @@ impl Scene {
             let size = self.planting.animal_scales.get(name).copied().unwrap_or(1.);
             f.put(name, location, size, yaw, 1., b);
             if self.planting.animal_scales.contains_key(name) {
-                f.put("contact", location, size * 0.81, yaw, 0.68, b);
+                f.put("contact", location, size * 1.07, yaw, 0.72, b);
             }
             if matches!(name, "oak" | "willow") {
                 for k in 0..15 {
@@ -446,7 +487,7 @@ impl Scene {
         for (_, at, radius) in sources {
             // Let the glow clear the lamp glass while keeping the depth test against hedges.
             let surface = at + (eye - at).normalize_or_zero() * (radius * 0.12);
-            f.put("spangle", surface, radius * 0.78, 0., 0.42, 0);
+            f.put("spangle", surface, radius * 0.86, 0., 0.265, 0);
         }
     }
 }
@@ -670,4 +711,40 @@ fn honeycaps_grow_in_the_verge_and_light_the_garden() {
         }
         assert!(f.camera.lamps[0][3] > 0.);
     }
+}
+
+#[test]
+fn the_sky_blends_across_two_garden_regions() {
+    let c = garden::Config::parse(include_bytes!("../assets/world.json")).unwrap();
+    let mut g = Game::new(&c, 1, 7).unwrap();
+    let s = Scene::parse(include_bytes!("../assets/scene.json")).unwrap();
+    let z = g.z as i32;
+    let x = (1..g.width as i32 - 1)
+        .find(|&x| g.biome(x, z) != g.biome(x + 1, z))
+        .unwrap();
+    let left = Vec3::from(s.sky[g.biome(x, z)]);
+    let right = Vec3::from(s.sky[g.biome(x + 1, z)]);
+    g.x = x as f32 + 0.5;
+    let view = s.frame(&g, 1., 1, 0., 0.);
+    assert!(Vec3::from_slice(&view.camera.sky).abs_diff_eq(left.lerp(right, 0.5), 0.0001));
+}
+
+#[test]
+fn planting_models_are_checked_before_the_first_frame() {
+    let s = Scene::parse(include_bytes!("../assets/scene.json")).unwrap();
+    let library = topiary::Library::load(|path| {
+        std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("assets")
+                .join(path),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .unwrap();
+    let mut names = library.names();
+    names.retain(|n| n != "briar");
+    assert!(
+        s.check_models(&names)
+            .is_err_and(|message| message.contains("briar"))
+    );
 }
