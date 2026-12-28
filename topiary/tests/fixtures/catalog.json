@@ -1,8 +1,12 @@
 {
   "budgets":[
+    [22000,["rose_arch"]],
+    [6000,["giant_cap","garden_lamp"]],
+    [850,["petals","daisies","mossrock"]],
     [1500,["hedge0","hedge1","hedge2","hedge3"]],
     [250,["flowers0","flowers1","flowers2","flowers3","grass","pebble","spore"]],
-    [8000,["weak","cut","stag","fox","rabbit","squirrel","bird","frog","fountain","mill","bell","open_gate","gate","key","saw","fuel","mushroom","tree","willow","oak","statue"]]
+    [21000,["stag","fox","rabbit","squirrel","bird","frog"]],
+    [8000,["weak","cut","fountain","mill","bell","open_gate","gate","key","saw","fuel","mushroom","tree","willow","oak","statue"]]
   ],
   "moving":["stag","fox","rabbit","squirrel","bird","frog","mill"],
   "flowers":["flowers0","flowers1","flowers2","flowers3"],

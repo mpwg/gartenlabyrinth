@@ -1,6 +1,12 @@
 {
   "license":"AGPL-3.0-or-later",
   "parts":{
+    "oakFruit":[
+      {"use":"plush","size":[0.564,0.668,0.582],"paint":"wood","turn":[0,0,180]},
+      {"use":"cap","at":[0,0.216,0],"size":[0.652,0.49,0.652],"paint":"coffee"},
+      {"use":"twig","at":[0,0.59,0],"turn":[0,0,19],"size":[0.087,0.446,0.09],"paint":"bark"},
+      {"use":"blade","at":[0,0.78,0],"turn":[0,0,69],"size":[0.21,0.717,0.058],"paint":"lime"}
+    ],
     "rootCrown":[
       {"use":"bough","size":[0.45,4.997,0.458],"paint":"bark"},
       {"use":"bough","at":[0,0.48,-0.36],"size":[0.214,0.91,0.184],"turn":[-126,0,0],"paint":"wood","repeat":{"count":7,"spin":[0,51.42,0],"tilt":[8,14,9],"vary":0.26}},
@@ -9,9 +15,8 @@
       {"use":"thicket","at":[0,0.011,-0.97],"paint":"sage","repeat":{"count":7,"spin":[0,52.63,0],"vary":0.51}}
     ],
     "canopy":[
-      {"use":"puff","at":[0,0,0],"size":[1.394,1.059,1.54]},
-      {"use":"berry","at":[0,-0.138,-1.09],"size":[0.673,0.61,0.781],"repeat":{"count":7,"spin":[0,51.43,0],"spread":[0.26,0.37,0.32],"tilt":[16,13,12],"vary":0.368,"shade":0.18}},
-      {"use":"leaf","at":[0,-0.519,-1.218],"size":[0.36,0.68,0.129],"turn":[-133,0,17],"repeat":{"count":24,"spin":[0,137.51,0],"spread":[0.26,0.245,0.325],"tilt":[19,21,32],"vary":0.416,"shade":0.239}}
+      {"use":"puff","at":[0,0,0],"size":[0.91,0.70,0.91]},
+      {"use":"leaf","at":[0,-0.38,-0.85],"size":[0.11,0.33,0.066],"turn":[-127,0,11],"repeat":{"count":12,"spin":[0,137.51,0],"vary":0.35}}
     ],
     "drape":[
       {"use":"twig","size":[0.025,2.371,0.025],"paint":"juniper"},
@@ -98,7 +103,7 @@
       {"use":"canopy","at":[0,6.414,0],"size":[1.43,1.63,1.47],"paint":"linden"},
       {"use":"lobe","at":[0,1.38,-0.297],"size":[0.237,0.33,0.162],"paint":"wood"},
       {"use":"lobe","at":[0,1.38,-0.334],"size":[0.189,0.27,0.151],"paint":"black"},
-      {"use":"acorn","at":[0,3.029,-1.662],"size":[0.227,0.226,0.229],"repeat":{"count":4,"spin":[0,90,0],"spread":[0.337,0.134,0.247],"tilt":[15,19,21]}}
+      {"use":"oakFruit","at":[0,3.029,-1.662],"size":[0.227,0.226,0.229],"repeat":{"count":4,"spin":[0,90,0],"spread":[0.337,0.134,0.247],"tilt":[15,19,21]}}
     ],
     "willow":[
       {"use":"rootCrown"},
