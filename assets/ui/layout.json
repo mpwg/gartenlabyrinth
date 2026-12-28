@@ -1,0 +1,11 @@
+{
+ "version":1,"design":[1280,800],"minimum":[760,480],
+ "margin":68,"title_y":202,"heading_y":125,"menu_y":435,"menu_width":338,
+ "row":67,"gap":14,"card_width":510,"page_size":4,"picker_y":214,"picker_row":96,
+ "card_height":74,"back_y":673,"small":18,"normal":23,"title":97,"heading":52,
+ "footer":34,"help_y":235,"line":61,
+ "stick":[126,660],"stick_radius":78,"action":[1150,660],"button_radius":63,
+ "hud_margin":32,"badge":51,"message_y":148,"reticle":6,"prompt_y":645,"hint_radius":78,"pause_size":57,
+ "mouse":0.0025,"touch":0.0048,"pitch":1.27,"keyboard":2.1,
+ "sizes":[["Klein","5–10 Minuten"],["Mittel","15–25 Minuten"],["Groß","30–60 Minuten"],["Riesig","1 Stunde oder länger"]]
+}
