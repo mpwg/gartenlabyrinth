@@ -230,6 +230,14 @@ impl<R: Fn(&str) -> Result<Vec<u8>, String>> App<R> {
             .with_title("Gartenlabyrinth")
             .with_inner_size(logical(l.design))
             .with_min_inner_size(logical(l.minimum));
+        #[cfg(target_os = "macos")]
+        let attrs = if std::env::var_os("GARTEN_DISPLAY_BENCH").is_some()
+            && std::env::var_os("GARTEN_BENCH_FULLSCREEN").is_some()
+        {
+            attrs.with_fullscreen(Some(Fullscreen::Borderless(None)))
+        } else {
+            attrs
+        };
         let window = Arc::new(events.create_window(attrs).map_err(|e| e.to_string())?);
         #[cfg(target_os = "macos")]
         let mac = mac::Mac::install(&window);

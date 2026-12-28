@@ -973,6 +973,7 @@ impl Renderer {
             None,
         );
         let mut r = Renderer::new(ctx, format, size, &read)?;
+        let tour = std::env::var_os("GARTEN_TOUR").is_some();
         if !menu {
             let seed = std::env::var("GARTEN_SEED")
                 .ok()
@@ -987,7 +988,15 @@ impl Renderer {
                 s.config = Config::parse(&serde_json::to_vec(&world).unwrap())?;
             }
             s.duration = r.scene.swirl.duration;
-            let mut game = Game::new(&s.config, 1, seed)?;
+            let mut game = if tour {
+                let folder =
+                    std::env::temp_dir().join(format!("garten-aufnahme-{}", std::process::id()));
+                std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+                s.store = Store::new(folder);
+                s.tour()?
+            } else {
+                Game::new(&s.config, 1, seed)?
+            };
             let setting = |key| {
                 std::env::var(key)
                     .ok()
@@ -1031,6 +1040,9 @@ impl Renderer {
                     .and_then(|v| v.parse::<u32>().ok())
                     .unwrap_or(u32::MAX);
                 for frame in 1..n.min(600) {
+                    if tour {
+                        s.tour_input();
+                    }
                     if frame >= follow {
                         s.controls.forward = 0.68;
                     }

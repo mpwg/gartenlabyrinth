@@ -248,7 +248,7 @@ impl Mac {
 
     pub fn describe(&self) {
         if let Some(window) = self.view.window() {
-            let size = self.layer.bounds().size;
+            let size = self.layer.drawableSize();
             eprintln!(
                 "AppKit sichtbar {}, Vordergrund {}, Verdeckung {:?}, Metal {}×{}, eingebunden {}, verborgen {}, Display {} Hz, variabel {}",
                 window.isVisible(),
@@ -295,16 +295,11 @@ impl Benchmark {
             .ok()
             .filter(|s| (4..=60).contains(s))
             .ok_or("GARTEN_DISPLAY_BENCH erwartet 4 bis 60 Sekunden")?;
-        let mut world = serde_json::to_value(&session.config).map_err(|e| e.to_string())?;
-        world["change_seconds"] = serde_json::json!([2.5, 2.5]);
-        let config =
-            garden::Config::parse(&serde_json::to_vec(&world).map_err(|e| e.to_string())?)?;
         *saves = std::env::temp_dir().join(format!("garten-display-{}", std::process::id()));
         std::fs::create_dir(saves.as_path()).map_err(|e| e.to_string())?;
         eprintln!("Bildschirmtest in {}", saves.display());
         session.store = garden::Store::new(saves.clone());
-        let mut game = garden::Game::new(&config, 1, 2)?;
-        game.pitch -= 4_f32.to_radians();
+        let game = session.tour()?;
         session.sound = false;
         let duration = Duration::from_secs(seconds);
         Ok(Some(Self {
@@ -316,7 +311,7 @@ impl Benchmark {
     }
 
     pub fn drive(&mut self, session: &mut super::Session, window: &Window, mac: Option<&Mac>) {
-        // Begin at first visibility. The benchmark never requests input focus.
+        // Start measuring when the window first becomes visible.
         if let Some(game) = self.start.take() {
             window.focus_window();
             session.game = Some(game);
@@ -331,8 +326,7 @@ impl Benchmark {
                 }
                 self.measured = true;
             }
-            session.keys[0] = (1.55..3.0).contains(&g.elapsed);
-            session.turn_keys[1] = g.elapsed > 3.;
+            session.tour_input();
         }
     }
 }

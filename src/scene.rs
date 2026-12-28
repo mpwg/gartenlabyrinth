@@ -286,6 +286,9 @@ impl Scene {
             blade: Vec3::from(self.blade).extend(self.clipping).to_array(),
             ..Default::default()
         };
+        if f.detail.pressure > 0. {
+            f.prioritize(g, self, surge);
+        }
         let open = |x, z| matches!(g.tile(x, z), Tile::Path | Tile::Cut);
         let radius = q.range;
         for z in (pz - radius).max(0)..=(pz + radius).min(g.height as i32 - 1) {
@@ -458,6 +461,12 @@ impl Scene {
         } else {
             None
         };
+        let chime = g.hint_elapsed().filter(|&t| t < 1.84).and_then(|time| {
+            g.items
+                .iter()
+                .find(|i| i.kind == "bell")
+                .map(|bell| (time, bell.position()))
+        });
         let mut closest = 8_f32.powi(2);
         for i in &g.items {
             let [x, z] = i.position();
@@ -492,7 +501,10 @@ impl Scene {
                 }
                 let level = f.animal_detail(i.id, name, location);
                 f.levels.entry(name.into()).or_default().push(level);
-                let pose = gait::Pose::new(name, i, travel, g.elapsed, self.cell / size);
+                let mut pose = gait::Pose::new(name, i, travel, g.elapsed, self.cell / size);
+                if let Some((time, [bx, bz])) = chime {
+                    pose.hear_bell(time, (i.x - bx).hypot(i.z - bz));
+                }
                 pose.place(&mut f, name, location, size, b);
                 continue;
             }
@@ -538,7 +550,10 @@ impl Scene {
         }
         if surge > 0. {
             let a = &self.swirl;
-            for k in 0..a.count as u32 {
+            // Thin the same seeded sequence, leaving the light front and the
+            // petals on changed links visible even in a crowded scene.
+            let count = (a.count as f32 * (1. - 0.45 * f.detail.pressure)).round() as u32;
+            for k in 0..count {
                 let theta = sample(k) * TAU + g.elapsed;
                 let p = Vec3::new(
                     theta.cos() * a.radius,

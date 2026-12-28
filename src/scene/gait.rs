@@ -21,6 +21,8 @@ pub(crate) struct Pose {
     travel: Travel,
     yaw: f32,
     glance: f32,
+    listen: f32,
+    sniff: f32,
     fox: bool,
     cycles: f32,
     length: f32,
@@ -77,6 +79,8 @@ impl Pose {
             travel,
             yaw: item.yaw,
             glance: 0.,
+            listen: 0.,
+            sniff: 0.,
             fox: name == "fox",
             cycles,
             length,
@@ -113,6 +117,15 @@ impl Pose {
             pose.offset.y = height * arc;
         }
         pose
+    }
+
+    pub(super) fn hear_bell(&mut self, time: f32, distance: f32) {
+        if self.fox {
+            let strength = smooth((2.3 - distance) / 1.4);
+            self.listen = strength * smooth(time / 0.13) * smooth((1.1 - time) / 0.82);
+            let attention = strength * smooth((time - 0.18) / 0.28) * smooth((1.84 - time) / 0.67);
+            self.sniff = attention * (0.19 + 0.094 * (time * 13.).sin());
+        }
     }
 
     pub(super) fn place(mut self, f: &mut Frame, name: &str, at: Vec3, scale: f32, biome: usize) {
@@ -326,9 +339,14 @@ impl Pose {
                     }
                     "head" => tilt(
                         Quat::from_rotation_y(self.glance - 0.25 * turning)
-                            * Quat::from_rotation_x(-0.55 * self.pitch + 0.066 * beat - 0.09 * air),
+                            * Quat::from_rotation_x(
+                                -0.55 * self.pitch + 0.066 * beat - 0.09 * air - self.sniff,
+                            ),
                     ),
-                    "ear" => tilt(Quat::from_rotation_x(air * 0.66 + 0.11 * beat)),
+                    "ear" => tilt(
+                        Quat::from_rotation_x(air * 0.66 + 0.11 * beat + self.listen * 0.63)
+                            * Quat::from_rotation_z(-side * self.listen * 0.23),
+                    ),
                     "tail" if self.fox => {
                         // The brush follows the hips at its root. The flexible
                         // white tip lags behind a turn and sweeps a gentler arc.

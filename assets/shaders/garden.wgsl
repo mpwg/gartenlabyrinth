@@ -210,14 +210,18 @@ fn mirror_sample(p:vec3f,d:vec3f,sky:vec3f,range:f32)->vec3f{
  }else if(kind==16u){
     let flow=o.p.xz+vec2f(0.06,0.12)*c.eye.w;
     let ripple=vec2f(noise(flow*13.),noise((o.p.zx-flow*0.45)*18.))-0.5;
-    var slope=ripple*0.059;
+    // Four water bands: paw ripples, moving reflections, environment
+    // colour, then a soft sky tint. Fade ray hits into the bank lighting.
+    let reach=11.-c.quality.y*3.;
+    let close=1.-smoothstep(3.,6.,r);
+    var slope=ripple*0.059*(1.-smoothstep(reach,reach+5.,r));
     var ring=0.;
-    for(var k=0u;k<4u;k++){
+    for(var k=0u;k<4u && close>0.;k++){
         let wake=c.wakes[k];
         let drift=o.p.xz-wake.xy;
         let radius=length(drift);
         let phase=radius-wake.z*0.69;
-        let envelope=wake.w*exp(-phase*phase*92.)*(1.-smoothstep(0.16,1.08,wake.z));
+        let envelope=close*wake.w*exp(-phase*phase*92.)*(1.-smoothstep(0.16,1.08,wake.z));
         slope+=drift/max(radius,0.001)*sin(phase*72.)*envelope*0.077;
         ring+=envelope*pow(max(0.,cos(phase*72.)),4.);
     }
@@ -226,18 +230,19 @@ fn mirror_sample(p:vec3f,d:vec3f,sky:vec3f,range:f32)->vec3f{
     let fresnel=0.46+0.50*pow(1.-saturate(dot(n,view)),2.);
     let grove=noise(reflection.xz*4.2+o.p.xz*0.37);
     let clear=mix(vec3f(0.11,0.29,0.23),c.sky.rgb*vec3f(0.8,0.94,0.86),smoothstep(0.24,0.72,grove));
-    let range=min(11.-c.quality.y*4.,max(0.,13.-r));
-    let mirror=mirror_sample(o.p,reflection,clear,range);
+    let traced=1.-smoothstep(reach-2.4,reach,r);
+    let far=mix(clear,c.sky.rgb*0.84,smoothstep(reach,reach+5.,r));
+    let mirror=mix(far,mirror_sample(o.p,reflection,clear,reach*traced),traced);
     let bed=textureSampleGrad(gravel,fabric,path_uv+slope*0.41,gx,gy).rgb;
     let lens=pow(1.-abs(noise(flow*10.+ripple*0.25)-0.5),12.);
     let bank=smoothstep(0.73,1.,abs(o.uv.y));
     let floor=mix(bed*vec3f(0.36,0.69,0.73),bed*vec3f(0.88,0.82,0.74),bank);
     base=mix(floor,mirror,fresnel*(1.-bank*0.78));
-    base+=vec3f(0.032,0.046,0.027)*lens+vec3f(0.46,0.33,0.13)*ring;
+    base+=vec3f(0.032,0.046,0.027)*lens*traced+vec3f(0.46,0.33,0.13)*ring;
     occ=1.-0.16*bank;
     gloss=176.;spec=1.28;
     let sparkle=smoothstep(0.65,0.76,grove)*pow(lens,3.);
-    base+=vec3f(1.,0.89,0.68)*sparkle*0.12;
+    base+=vec3f(1.,0.89,0.68)*sparkle*0.12*traced;
  }else if(kind==2u){
     let tex=textureSampleGrad(boxwood,fabric,wall_uv,wx,wy);
     base=tex.rgb*o.tint.z+tex.rgb*vec3f(0.52,0.58,0.62);

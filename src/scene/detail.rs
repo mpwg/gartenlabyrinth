@@ -9,6 +9,9 @@ pub(crate) struct Detail {
     history: HashMap<[u32; 3], u8>,
     seed: Option<u64>,
     impacts: Vec<(Vec3, f32)>,
+    planted: Vec<Vec3>,
+    contacts: Vec<Vec3>,
+    focus: f32,
     pub height: f32,
     pub pressure: f32,
 }
@@ -18,11 +21,14 @@ impl Detail {
         if self.seed != Some(seed) {
             self.history.clear();
             self.impacts.clear();
+            self.planted.clear();
+            self.contacts.clear();
             self.seed = Some(seed);
         }
         // Keep the switching distances bounded on very large displays.
         self.height = (height as f32).clamp(600., 1350.) * [1., 0.52, 0.65][profile];
         self.pressure = pressure;
+        self.focus = 0.;
     }
 
     fn level(&mut self, key: [u32; 3], pixels: f32) -> u8 {
@@ -46,6 +52,29 @@ impl Detail {
 }
 
 impl Frame {
+    /// Make room in the foliage budget for nearby guides, a reflective
+    /// surface in view or a transformation. Overlapping effects share the
+    /// same allowance, so a busy scene cannot multiply the penalty.
+    pub(super) fn prioritize(&mut self, g: &Game, s: &Scene, surge: f32) {
+        let eye = Vec3::from_slice(&self.camera.eye);
+        let mut focus = (surge * 5.).min(1.);
+        for item in &g.items {
+            if item.travel().is_none() {
+                continue;
+            }
+            let point = Vec3::new(item.x * s.cell, 0.5, item.z * s.cell);
+            if point.distance_squared(eye) < 64. && self.camera.visible(point.into(), 1.1) {
+                focus = focus.max(((8. - eye.distance(point)) / 4.).clamp(0., 1.));
+            }
+        }
+        let [x, z] = g.start();
+        let water = Vec3::new(x * s.cell, 0., (z - 1.) * s.cell + 1.26);
+        if self.camera.visible(water.into(), 1.) {
+            focus = focus.max(((6. - water.distance(eye)) / 3.).clamp(0., 1.));
+        }
+        self.detail.focus = focus;
+    }
+
     /// Only a new ground contact starts a wave. Keep the centre fixed
     /// after lift-off and let the water shader clip waves to the banks.
     pub(super) fn touch_water(&mut self, at: Vec3) {
@@ -54,9 +83,15 @@ impl Frame {
         if at.distance_squared(eye) > 100. {
             return;
         }
-        self.detail
-            .impacts
-            .retain(|&(_, t)| t <= now && now - t < 1.1);
+        self.detail.contacts.push(at);
+        if self
+            .detail
+            .planted
+            .iter()
+            .any(|&old| old.distance_squared(at) < 0.0004)
+        {
+            return;
+        }
         if self
             .detail
             .impacts
@@ -68,6 +103,8 @@ impl Frame {
     }
 
     pub(super) fn wakes(&mut self) {
+        std::mem::swap(&mut self.detail.contacts, &mut self.detail.planted);
+        self.detail.contacts.clear();
         let eye = Vec3::from_slice(&self.camera.eye);
         let now = self.camera.eye[3];
         self.detail
@@ -89,7 +126,10 @@ impl Frame {
     }
     pub(super) fn lod(&mut self, at: Vec3, height: f32) -> u8 {
         let pixels = self.pixels(at, height);
-        let bias = 1. - self.detail.pressure * 0.42 * (1. - (pixels / 310.).min(1.));
+        let bias = 1.
+            - self.detail.pressure
+                * (0.36 + 0.20 * self.detail.focus)
+                * (1. - (pixels / 310.).min(1.));
         let key = [at.x.to_bits(), at.z.to_bits(), height.to_bits()];
         self.detail.level(key, pixels * bias)
     }
@@ -145,4 +185,19 @@ fn pressure_removes_far_leaves_before_close_coats() {
     assert_eq!(f.lod(far, 0.94), 2);
     assert_eq!(f.lod(close, 0.94), 0);
     assert_eq!(f.animal_detail(1, "fox", close).0, 0);
+}
+
+#[test]
+fn standing_still_does_not_keep_restarting_the_water() {
+    let mut f = Frame::default();
+    let p = Vec3::X;
+    for i in 0..180 {
+        f.camera.eye[3] = i as f32 / 60.;
+        f.touch_water(p);
+        f.wakes();
+    }
+    assert!(f.detail.impacts.is_empty());
+    f.wakes();
+    f.touch_water(p);
+    assert_eq!(f.detail.impacts.len(), 1);
 }

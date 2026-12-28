@@ -305,6 +305,29 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_display_tour_rings_the_bell_and_changes_the_maze() {
+        for hz in [60., 120.] {
+            let mut s = session();
+            s.duration = crate::scene::Scene::parse(include_bytes!("../assets/scene.json"))
+                .unwrap()
+                .swirl
+                .duration;
+            s.game = Some(s.tour().unwrap());
+            s.frame_budget_ms = 1000. / hz as f32;
+            s.page = Page::Play;
+            for _ in 0..(5. * hz) as u32 {
+                s.tour_input();
+                s.tick(1. / hz);
+            }
+            let game = s.game.as_ref().unwrap();
+            assert_eq!(game.changes, 1);
+            assert!(game.hint().is_some());
+            assert!(s.surge > 0.);
+        }
+    }
+
     fn session() -> Session {
         let path = std::env::temp_dir().join(format!(
             "garten-{}-{:?}",
@@ -509,3 +532,27 @@ fn won_game_leaves_no_effects_when_choosing_another_size() {
 
 #[cfg(test)]
 mod replay;
+
+#[cfg(target_os = "macos")]
+impl Session {
+    /// A naturally generated layout with a fox, water and a reachable bell
+    /// on the first corridor. Only the time of the transformation is forced.
+    pub(crate) fn tour(&self) -> Result<Game, String> {
+        let mut world = serde_json::to_value(&self.config).map_err(|e| e.to_string())?;
+        world["change_seconds"] = serde_json::json!([4.4, 4.4]);
+        let config = Config::parse(&serde_json::to_vec(&world).map_err(|e| e.to_string())?)?;
+        let mut game = Game::new(&config, 3, 10889)?;
+        game.pitch -= 4_f32.to_radians();
+        Ok(game)
+    }
+
+    pub(crate) fn tour_input(&mut self) {
+        if let Some(g) = &self.game {
+            self.keys[0] = (1.5..2.21).contains(&g.elapsed);
+            self.turn_keys[1] = g.elapsed > 5.85;
+            if (2.24..2.7).contains(&g.elapsed) && g.hint().is_none() {
+                self.action(Action::Use);
+            }
+        }
+    }
+}
