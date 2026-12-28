@@ -34,12 +34,24 @@ fn vertex(v:In)->Out {
  o.n=spin(v.n,v.turn.xy);
  o.p=v.origin.xyz+spin(v.p*v.origin.w,v.turn.xy);
  o.tint=vec4f(v.paint.rgb*v.turn.z,v.paint.w);
- if (o.kind>=3u && o.kind<=7u) {
-    let wind=sin(c.eye.w*1.63+dot(o.p.xz,vec2f(1.3,1.05)))+0.33*sin(o.p.z*3.4+c.eye.w*2.7);
-    o.p.x+=wind*(v.p.y+0.51)*v.origin.w*0.027;
- }else if(o.kind==15u || o.kind==14u){
-    let breeze=sin(c.eye.w*1.63+dot(v.origin.xz,vec2f(1.3,1.05)));
-    o.p.x+=breeze*(v.p.y+0.07)*v.origin.w*0.047;
+ let t=c.eye.w;
+ if ((o.kind>=3u && o.kind<=7u) || o.kind==15u || o.kind==14u || o.kind==17u || o.kind==19u) {
+    // Broad gusts pass through the canopy. Stems bend most at the tips.
+    let phase=dot(v.origin.xz,vec2f(1.3,1.05))+0.68*v.origin.y;
+    let gust=sin(t*1.27+phase)+0.4*sin(phase*1.6+t*2.68);
+    let flutter=sin(dot(o.p,vec3f(2.4,4.,1.1))+3.7*t);
+    var stem=(v.p.y+0.51)*v.origin.w*0.039;
+    if(o.kind==14u || o.kind==15u){stem=(v.p.y+0.13)*v.origin.w*0.095;}
+    if(o.kind==17u){stem=-v.p.y*v.origin.w*0.145;}
+    if(o.kind==19u){stem=max(v.p.y,0.)*v.origin.w*0.19;}
+    o.p.x+=stem*(gust+0.24*flutter);
+    o.p.z+=stem*(0.39*flutter+0.41*cos(phase+t*1.19));
+    o.n=normalize(o.n+vec3f(0.,stem*gust*o.n.x,0.));
+ }else if(o.kind==18u) {
+    let roll=t*4.3+v.turn.x*2.3+v.origin.x;
+    let q=vec2f(cos(roll),sin(roll));
+    o.p=v.origin.xyz+spin(vec3f(v.p.x,q.x*v.p.y-q.y*v.p.z,q.y*v.p.y+q.x*v.p.z)*v.origin.w,v.turn.xy);
+    o.n=spin(vec3f(v.n.x,q.x*v.n.y-q.y*v.n.z,q.y*v.n.y+q.x*v.n.z),v.turn.xy);
  }else if(o.kind==16u){
     let u=o.uv.x;
     var edge=1.;
@@ -48,14 +60,14 @@ fn vertex(v:In)->Out {
     let waves=sin(dot(o.p.xz,vec2f(18.,-26.))+c.eye.w*3.1)
               +sin(dot(o.p.xz,vec2f(-29.,-13.))+c.eye.w*2.7);
     o.p.y+=o.local.y*(waves*0.154-1.6*(1.-edge));
- }else if(o.kind==10u){
+ }else if(o.kind==10u || o.kind==21u){
     let axis=normalize(c.eye.xyz-v.origin.xyz);
     let tangent=normalize(cross(vec3f(0.,1.,0.),axis));
     let rise=cross(axis,tangent);
-    let twinkle=0.83+0.24*sin(c.eye.w*4.+v.turn.x*14.);
+    let twinkle=select(1.,0.9+0.24*sin(c.eye.w*4.+v.turn.x*14.+v.origin.x*3.),o.kind==10u);
     o.p=v.origin.xyz+(tangent*v.p.x+rise*v.p.y)*v.origin.w*twinkle;
  }else if(o.kind==11u){
-    o.p=v.origin.xyz+spin(vec3f(v.p.x*0.82,0.013,v.p.y)*v.origin.w,v.turn.xy);
+    o.p=v.origin.xyz+spin(vec3f(v.p.x*0.82*v.origin.w,0.004,v.p.y*v.origin.w),v.turn.xy);
  }
  o.clip=c.vp*vec4f(o.p,1.);
  return o;
@@ -84,8 +96,14 @@ fn plants(kind:u32,uv:vec2f,dx:vec2f,dy:vec2f)->vec4f{
  let st=o.uv-0.5;
  let d=dot(st,st);
  if(o.kind==11u){return vec4f(0.04,0.02,0.005,1.)*exp(-d*19.)*o.tint.r;}
+ if(o.kind==21u){
+    let curl=noise(st*5.+o.p.xz*1.7-c.eye.w*0.47);
+    let opacity=exp(-d*16.)*o.tint.r*(0.39+curl*0.98);
+    return vec4f(1.,0.89,0.77,1.)*opacity;
+ }
  let core=exp(-d*320.)*1.7;
- let flicker=exp(-d*22.)*0.38+core;
+ let star=exp(-64.*min(abs(st.x),abs(st.y))-d*17.);
+ let flicker=exp(-d*22.)*0.32+core+star*0.79;
  return vec4f(vec3f(1.,0.67,0.24)*flicker*o.tint.x,0.);
 }
 fn hash(p:vec2f)->f32{
@@ -149,9 +167,10 @@ fn closest_bank(local:vec2f,mask:u32)->f32{
  var emission=o.tint.w;
  let mushroom=select(0.,1.,zone==3u);
  let atmosphere=c.haze.w;
- let canopy_uv=o.p.xz-o.p.y*sun.xz/sun.y+c.eye.w*0.012;
- let spot=noise(canopy_uv*2.35)*0.57+noise(canopy_uv*6.8)*0.27+noise(canopy_uv*18.)*0.16;
- let dapple=smoothstep(0.37,0.58,spot);
+ let projected=o.p.xz-o.p.y*sun.xz/sun.y;
+ let canopy_uv=projected+0.079*sin(c.eye.w*1.48+projected.yx*0.93)+0.042*sin(2.08*c.eye.w+projected*2.23);
+ let spot=noise(canopy_uv*1.57)*0.58+noise(canopy_uv*4.3)*0.28+noise(canopy_uv*11.)*0.14;
+ let dapple=smoothstep(0.32,0.6,spot);
  let visible=sunlit(o.p,n);
  let sunlight=visible*(0.18+0.82*dapple);
  if(kind==1u){
@@ -161,7 +180,7 @@ fn closest_bank(local:vec2f,mask:u32)->f32{
     let border=closest_bank(o.local.xz,o.zone/4u);
     let verge=1.-smoothstep(0.07,0.21,border+0.085*grain+0.087*(clay-0.5));
     let sand=noise(o.p.xz*172.);
-    let surface=mix(gravel_tex*vec3f(0.98,0.93,0.96),c.dirt.xyz,0.055)*(0.91+0.17*sand);
+    let surface=mix(gravel_tex*vec3f(1.,0.93,0.89),c.dirt.xyz,0.17)*(0.91+0.17*sand);
     n=normalize(n+vec3f(grain,0.,sand-0.5)*0.28);
     base=mix(surface,c.blade.rgb*(0.73+0.52*clay+0.39*grain),verge);
     occ=0.44+0.56*smoothstep(0.03,0.26,border);
@@ -215,6 +234,19 @@ fn closest_bank(local:vec2f,mask:u32)->f32{
     transmission=select(0.29,0.55,leaf);
     gloss=34.;
     base+=rim*0.026;
+ }else if(kind==17u || kind==18u || kind==19u){
+    n=faceForward(n,-view,n);
+    transmission=0.78;
+    spec=0.17;gloss=38.;
+    if(kind==19u){
+        occ=0.51+0.49*smoothstep(0.,0.24,o.local.y);
+    }
+    if(kind==18u && (zone==1u || zone==3u)){base=base.bgr*vec3f(1.21,1.07,1.12);}
+ }else if(kind==20u){
+    let tiles=noise(vec2f(56.*(o.local.x+o.local.z),o.local.y*127.));
+    base*=0.93+tiles*0.14;
+    spec=0.2;gloss=44.;
+    occ=0.53+0.47*smoothstep(0.,0.18,o.local.y);
  }else if(kind==8u){
     // Fine, tapered streaks follow the local surface of the moving coat.
     let st=vec2f(o.local.x+o.local.z*0.73,o.local.y);
@@ -282,19 +314,21 @@ fn closest_bank(local:vec2f,mask:u32)->f32{
  let facing=clamp(dot(sun,n),0.,1.);
  let backlit=max(0.,dot(-n,sun))*transmission;
  let thin=select(0.,0.11,foliage);
- let ambient=mix(vec3f(0.72,0.79,0.94),vec3f(0.72,0.81,1.07),atmosphere);
+ let ambient=mix(vec3f(0.65,0.76,0.96),vec3f(0.62,0.71,1.09),atmosphere);
  let bounce=ambient*(0.94+0.1*n.y)+vec3f(0.11,0.064,0.012)*max(-n.y,0.);
  let warmth=vec3f(1.,0.84,0.52);
  let sheen=spec*pow(max(0.,dot(n,half_v)),gloss);
- var lit=base*occ*(bounce+warmth*sunlight*(0.74*facing+0.72*backlit+thin));
+ var lit=base*occ*(bounce+warmth*sunlight*(1.07*facing+0.89*backlit+thin));
  lit+=warmth*(sunlight*sheen+0.064*backlit);
  if(kind==8u){
     let edge=pow(1.-saturate(dot(n,view)),2.65);
-    lit=base*(vec3f(0.9,0.87,0.86)+0.14*n.y+sunlight*facing*warmth*0.38)*occ;
-    lit+=warmth*edge*(0.14+0.33*facing)+sheen*sunlight;
+    lit=base*(vec3f(0.89,0.85,0.88)+0.16*n.y+sunlight*facing*warmth*0.42)*occ;
+    lit+=warmth*edge*(0.19+0.39*facing)+sheen*sunlight;
  }
  if(kind==2u || kind==15u || (foliage && kind!=4u && kind!=5u)){
-    lit+=warmth*max(0.,o.p.y-1.6)*0.056*sunlight;
+    let sunlit_tip=smoothstep(1.47,3.8,o.p.y)*sunlight;
+    let cool=vec3f(0.74,0.99,1.19)*lit+vec3f(0.003,0.023,0.063);
+    lit=mix(cool,lit+vec3f(0.1,0.062,0.013),sunlit_tip);
  }
  // The glass and gills shed warm light onto adjacent surfaces.
  var lamp_light=0.;
@@ -315,25 +349,28 @@ fn closest_bank(local:vec2f,mask:u32)->f32{
  lit+=warmth*(beam*0.15+emission*emission*0.11);
  // Forward scattering is strongest in sunlit gaps between the hedges.
  if(textureDimensions(shadow_map).x>1024u && r>1.){
-    let gap=ray/6.;
+    let gap=ray/10.;
     var p=c.eye.xyz+gap*(0.5+0.26*(hash(o.clip.xy)-0.5));
     var shaft=0.;
-    for(var i=0;i<6;i++){
+    for(var i=0;i<10;i++){
         let lp=c.light*vec4f(p,1.);
         let uv=lp.xy*vec2f(0.5,-0.5)+0.5;
         shaft+=textureSampleCompareLevel(shadow_map,shadows,uv,lp.z);
         p+=gap;
     }
-    lit+=warmth*(0.002+0.019*beam)*shaft*smoothstep(1.,9.,r);
+    lit+=warmth*(0.011+0.023*beam)*shaft*smoothstep(0.6,7.,r);
  }
 
  let mist=smoothstep(0.07,1.,r/c.sun.w);
+ let air=1.-exp(-0.027*max(0.,r-2.));
+ lit=mix(lit,mix(vec3f(0.44,0.74,0.84),vec3f(0.76,0.62,0.95),atmosphere),air);
  lit=mix(lit,c.haze.rgb,mist);
  lit=mix(lit,vec3f(1.,0.88,0.54),0.16*c.sky.w);
  // Roll off the highlights on white fur and the lantern glass before storage.
  let highlight=max(lit-0.8,vec3f(0.));
  lit=min(lit,vec3f(0.8))+0.2*(1.-exp(-5.*highlight));
- return vec4f(lit,1.);
+ // The compositor uses the spare alpha channel as a smooth distance field.
+ return vec4f(lit,r/(r+5.));
 }
 
 struct Sky{@builtin(position) p:vec4f,@location(0) d:vec3f}

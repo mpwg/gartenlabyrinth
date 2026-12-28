@@ -131,6 +131,10 @@ fn points(vertices: &[topiary::Vertex], name: &str, access: &[f32]) -> Vec<Point
                     "giant_cap" | "mushroom" | "garden_lamp" | "honeycaps" => 13.,
                     "briar" | "lacecap" | "petals" | "daisies" => 14.,
                     "laurel" => 15.,
+                    "chime" | "wisteria" => 17.,
+                    "windpetal" => 18.,
+                    "sungrass" | "grass" | "flowers0" | "flowers1" | "flowers2" | "flowers3" => 19.,
+                    "star_cottage" | "bell_cottage" => 20.,
                     _ => 0.,
                 },
             ],
@@ -520,15 +524,9 @@ impl Renderer {
                 assert_eq!(poses.len(), group.len());
                 for (pose, instance) in poses.iter().zip(group) {
                     let start = records.len() as u32;
-                    let eye = glam::Vec3::from_slice(&frame.camera.eye);
-                    let near = glam::Vec3::from(instance.point).distance(eye)
-                        < self.scene.cell * self.scene.profiles[self.profile].detail as f32;
-                    let base = (near || pose.moving()).then(|| {
-                        let offset = moving.len() as i32;
-                        let verts = pose.vertices(&self.library, &name);
-                        moving.extend(points(&verts, &name, &model.accessibility));
-                        offset
-                    });
+                    let base = Some(moving.len() as i32);
+                    let verts = pose.vertices(&self.library, &name);
+                    moving.extend(points(&verts, &name, &model.accessibility));
                     records.push(instance);
                     batches.push((name.clone(), start..start + 1, base));
                 }
@@ -595,7 +593,7 @@ impl Renderer {
                 pass.draw_indexed(0..g.count, base.unwrap_or(0), range);
             };
             for (name, range, base) in &batches {
-                if matches!(name.as_str(), "contact" | "spangle") {
+                if matches!(name.as_str(), "contact" | "spangle" | "wisp") {
                     continue;
                 }
                 if shadow && matches!(name.as_str(), "path" | "pebble" | "spore" | "brook") {
@@ -608,7 +606,7 @@ impl Renderer {
                 pass.draw(0..3, 0..1);
                 self.light_fx.set(&mut pass);
                 for (name, range, base) in &batches {
-                    if matches!(name.as_str(), "contact" | "spangle") {
+                    if matches!(name.as_str(), "contact" | "spangle" | "wisp") {
                         draw(&mut pass, name, range.clone(), *base);
                     }
                 }
@@ -810,6 +808,9 @@ impl Renderer {
                     .and_then(|v| v.parse::<f32>().ok())
                     .unwrap_or_default()
             };
+            for _ in 0..(setting("GARTEN_WAIT") as u32).min(3600) {
+                game.step(1. / 60., 0., 0.);
+            }
             for _ in 0..(setting("GARTEN_STEPS") as u32).min(600) {
                 game.step(1. / 60., 1., 0.);
             }
@@ -818,8 +819,44 @@ impl Renderer {
             s.game = Some(game);
             s.page = Page::Play;
         }
-        r.render(&out.create_view(&Default::default()), &s, None, false)?;
-        let d = &r.ctx.device;
+        let bytes = r.read_frame(&out, &s)?;
+        if let Ok(dir) = std::env::var("GARTEN_CAPTURE") {
+            let path = std::path::Path::new(&dir).join(if menu { "menu.png" } else { "game.png" });
+            let mut enc = png::Encoder::new(std::fs::File::create(path).unwrap(), w, h);
+            enc.set_color(png::ColorType::Rgba);
+            enc.write_header()
+                .unwrap()
+                .write_image_data(&bytes)
+                .unwrap();
+            if !menu
+                && let Some(n) = std::env::var("GARTEN_FRAMES")
+                    .ok()
+                    .and_then(|v| v.parse::<u32>().ok())
+            {
+                use std::io::Write;
+                let path = std::path::Path::new(&dir).join("game.rgba");
+                let mut clip = std::fs::File::create(path).map_err(|e| e.to_string())?;
+                clip.write_all(&bytes).map_err(|e| e.to_string())?;
+                let follow = std::env::var("GARTEN_FOLLOW")
+                    .ok()
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .unwrap_or(u32::MAX);
+                for frame in 1..n.min(600) {
+                    if frame >= follow {
+                        s.controls.forward = 0.68;
+                    }
+                    s.tick(1. / 60.);
+                    clip.write_all(&r.read_frame(&out, &s)?)
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        Ok(bytes)
+    }
+    fn read_frame(&mut self, out: &Texture, s: &Session) -> Result<Vec<u8>, String> {
+        self.render(&out.create_view(&Default::default()), s, None, false)?;
+        let [w, h] = self.targets.size;
+        let d = &self.ctx.device;
         let pitch = (w * 4).next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
         let buf = d.create_buffer(&BufferDescriptor {
             label: None,
@@ -840,7 +877,7 @@ impl Renderer {
             },
             out.size(),
         );
-        r.ctx.queue.submit([encoder.finish()]);
+        self.ctx.queue.submit([encoder.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
         buf.slice(..)
             .map_async(MapMode::Read, move |res| tx.send(res).unwrap());
@@ -854,15 +891,6 @@ impl Renderer {
             .chunks_exact(pitch as usize)
             .flat_map(|row| row[..w as usize * 4].iter().copied())
             .collect();
-        if let Ok(dir) = std::env::var("GARTEN_CAPTURE") {
-            let path = std::path::Path::new(&dir).join(if menu { "menu.png" } else { "game.png" });
-            let mut enc = png::Encoder::new(std::fs::File::create(path).unwrap(), w, h);
-            enc.set_color(png::ColorType::Rgba);
-            enc.write_header()
-                .unwrap()
-                .write_image_data(&bytes)
-                .unwrap();
-        }
         Ok(bytes)
     }
 }

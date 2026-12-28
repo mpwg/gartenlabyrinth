@@ -19,7 +19,11 @@ impl Program<'_> {
                 Some("color") => Some(BlendState::ALPHA_BLENDING),
                 _ => None,
             },
-            write_mask: ColorWrites::ALL,
+            write_mask: if self.fragment == Some("glimmer") {
+                ColorWrites::COLOR
+            } else {
+                ColorWrites::ALL
+            },
         })];
         let vertex = VertexState {
             module: self.module,

@@ -1,8 +1,12 @@
 {
   "license":"AGPL-3.0-or-later",
   "version":1,"units":"m","seed":42508892,
-  "scenes":["garden.json","animals.json","tools.json","landmarks.json","paradise.json","cottages.json","butterflies.json"],
+  "scenes":["garden.json","animals.json","tools.json","landmarks.json","paradise.json","cottages.json","butterflies.json","starlight.json"],
   "paints":{
+    "summergrass":["0c3436","1e603f","77a944","cdd657","ffeb93"],
+    "mulberry":["301054","612288","9e48cc","bf6dff","edb1f5"],
+    "foxglove":["522475","8547c1","c273ee","eeb4fc","fee2e8"],
+    "lupin":["8547c1","bf9df8","e4cdff","ffe1fc","fff1ce"],
     "buttermilk":["673623","c78449","ffcb7c","fff3cd","ffefbd","d79257","733730"],
     "mulberryTile":["e85132","ff9255","e44659","bc1e55","831655","501f52","451b40"],
     "peacockTile":["f5bc57","60e3cb","19b9b8","168aa4","115075","133555","302145"],
@@ -97,6 +101,7 @@
     "lime":["244631","477926","7ebc30","b9e53c","e5f87e"]
   },
   "profiles":{
+    "reed":{"sides":2,"open":true,"rings":[[0,0,0,0,0],[0.06,0.86,0.23,0,0],[0.38,1,0.27,0.03,-0.06],[0.68,0.74,0.23,0.22,-0.58],[0.91,0.37,0.12,0.37,-2.36],[1,0,0,0.55,-4.42]]},
     "cottageWall":{"sides":18,"rings":[[0,0,0,0,0],[0.01,0.323,0.323,0,0],[0.12,0.311,0.311,0,0],[0.31,0.296,0.296,0,0],[0.48,0.281,0.281,0,0],[0.646,0.302,0.302,0,0],[0.655,0,0,0,0]]},
     "storyDoor":{"sides":12,"rings":[[0,0,0,0,0],[0,0.87,0.93,0,0],[0.15,0.94,1,0,0],[0.55,1,1,0,0],[0.81,0.84,0.93,0,0],[0.95,0.48,0.79,0,0],[1,0,0,0,0]]},
     "roundLight":{"sides":14,"rings":[[0,0,0,0,0],[0,0.88,0.88,0,0],[0.22,1,1,0,0],[0.84,0.965,0.965,0,0],[1,0.82,0.82,0,0],[0.91,0.74,0.74,0,0],[0.84,0,0,0,0]]},

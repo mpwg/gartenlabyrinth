@@ -1,8 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use super::{Game, Tile, config::LANDMARKS};
+use super::{Game, Item, Tile, config::LANDMARKS};
 
 const HEDGE_ID: u32 = 1 << 31;
+
+impl Item {
+    /// Keep the centre lines free for guides approaching from any direction.
+    /// The saved coordinates still refer to the room containing the item.
+    pub fn position(&self) -> [f32; 2] {
+        match self.kind.as_str() {
+            "saw" | "fuel" | "bell" | "mushroom" => [self.x - 0.25, self.z + 0.25],
+            _ => [self.x, self.z],
+        }
+    }
+}
 
 impl Tile {
     pub(super) fn walkable(self) -> bool {
@@ -136,7 +147,8 @@ impl Game {
                 "gate" => "Tor untersuchen",
                 _ => continue,
             };
-            check(i.x, i.z, i.id, label);
+            let [x, z] = i.position();
+            check(x, z, i.id, label);
         }
         let r = self.config.reach.ceil() as i32;
         let (cx, cz) = (self.x.round() as i32, self.z.round() as i32);

@@ -10,8 +10,28 @@ struct V{
 }
 fn halo(uv:vec2f,delta:vec2f)->vec3f{
  let tap=textureSampleLevel(background,bilinear,uv+delta,0.).rgb;
- let amount=smoothstep(0.73,0.99,dot(tap,vec3f(0.52,0.4,0.08)));
+ let amount=smoothstep(0.63,0.99,dot(tap,vec3f(0.52,0.4,0.08)));
  return tap*amount;
+}
+// Focus on the play space in front of the visitor. A depth test at each
+// sample keeps distant colour from bleeding onto the silhouettes of guides.
+fn lens(uv:vec2f,delta:vec2f,center:vec4f)->vec3f{
+ let far=smoothstep(0.43,0.69,center.a);
+ let near=1.-smoothstep(0.04,0.29,center.a);
+ let radius=1.95*far+2.7*near;
+ var average=center.rgb;
+ var weight=1.;
+ if(radius>0.15 && f32(textureDimensions(background).x)>800.){
+    for(var i=0;i<10;i++){
+        let a=f32(i)*2.399963;
+        let off=delta*vec2f(cos(a),sin(a))*radius*sqrt((f32(i)+1.)*0.10);
+        let tap=textureSampleLevel(background,bilinear,uv+off,0.);
+        let w=smoothstep(-0.104,-0.025,tap.a-center.a)*(1.+tap.r*tap.r);
+        average+=tap.rgb*w;
+        weight+=w;
+    }
+ }
+ return average/weight;
 }
 @fragment fn color(v:V)->@location(0) vec4f{
  var rgb=v.rgba.rgb;
@@ -19,23 +39,28 @@ fn halo(uv:vec2f,delta:vec2f)->vec3f{
  let radius=v.shape.z;
  let q=abs(v.uv-0.5)*v.shape.xy-v.shape.xy*0.5+radius;
  let distance=length(max(q,vec2f(0.)))+min(max(q.x,q.y),0.)-radius;
- let tex=textureSampleLevel(background,bilinear,v.uv,0.).rgb;
+ let tex=textureSampleLevel(background,bilinear,v.uv,0.);
  let mask=textureSampleLevel(glyphs,bilinear,v.uv,0.).r;
  if(radius < -1.5){
  let st=v.pos.xy/v.shape.xy;
- let vignette=1.-0.27*dot(st-0.5,st-0.5);
- rgb=tex*vignette;
+ let vignette=1.-0.36*dot(st-0.5,st-0.5);
+ rgb=tex.rgb*vignette;
  if(radius > -2.5){
  let shade=1.-smoothstep(0.12,0.59,st.x);
  rgb=mix(rgb,vec3f(0.019,0.107,0.071),0.83*shade);
  }else{
- let step=vec2f(v.shape.y/v.shape.x,1.)*0.004;
+ let pixel=vec2f(v.shape.y/v.shape.x,1.)/800.;
+ rgb=lens(v.uv,pixel,tex);
+ let step=pixel*4.;
  var bloom=vec3f(0.);
- for(var i=0;i<8;i++){
+ let samples=select(6,12,f32(textureDimensions(background).x)>v.shape.x*0.8);
+ for(var i=0;i<samples;i++){
     let angle=f32(i)*2.399963;
-    bloom+=halo(v.uv,step*vec2f(cos(angle),sin(angle))*(0.42+0.32*f32(i)));
+    bloom+=halo(v.uv,step*vec2f(cos(angle),sin(angle))*(0.32+0.47*f32(i)));
  }
- rgb+=vec3f(1.,0.85,0.6)*bloom*0.025*(1.-0.81*rgb);
+ rgb+=vec3f(1.,0.845,0.61)*bloom*(0.37/f32(samples))*(1.-0.79*rgb);
+ rgb=rgb*(1.07-0.062*rgb)+vec3f(0.002,0.011,0.031)*(1.-rgb);
+ rgb*=vignette;
  }
  }else if(radius<0.){a*=mask;}
  else{a*=1.-smoothstep(-0.65,0.65,distance);}

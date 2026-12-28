@@ -38,6 +38,13 @@ impl Planting {
             && self.relief_range.iter().all(|d| *d > 0)
             && self.tufts.iter().all(|n| (1..=64).contains(n))
             && self.limits.iter().all(|n| *n > 0)
+            && ["fox", "stag", "frog", "bird", "squirrel", "rabbit"]
+                .iter()
+                .all(|name| {
+                    self.animal_scales
+                        .get(*name)
+                        .is_some_and(|s| s.is_finite() && *s > 0.)
+                })
             && self.sprays.iter().all(|s| {
                 let [u, v, w, h] = s.atlas;
                 !s.name.is_empty()
@@ -88,6 +95,19 @@ impl Planting {
         let [radius, spring, thickness] = self.arch;
         let curve =
             |a: f32| p + across * (a.cos() * radius) + Vec3::Y * (spring + a.sin() * radius);
+        // A pendant with two smaller satellites hangs inside the rose canopy.
+        // Their pivots stay fixed as the wind catches the lower ends.
+        for (x, scale) in [(-0.74, 0.68), (0., 1.02), (0.74, 0.68)] {
+            let crown = curve((x / radius).acos());
+            f.put(
+                "chime",
+                crown - Vec3::Y * 0.23 + normal * 0.08,
+                scale,
+                yaw,
+                1.,
+                b,
+            );
+        }
         for side in [-1., 1.] {
             for k in 0..18 {
                 let t = (k as f32 + r() * 0.66) / 17.7 * std::f32::consts::PI;
@@ -187,6 +207,43 @@ impl Edge {
         let count = plant.tufts[profile];
         let golden = 0.618_034;
         let phase = foliage();
+        if distance <= 3 {
+            let mut drape = generator((phase * 16777216.) as u32);
+            if drape() < 0.49 {
+                let center = (drape() - 0.5) * 1.95;
+                for i in -2..=2 {
+                    let t = i as f32;
+                    let size = (1.39 - 0.31 * t.abs()) * (0.66 + drape() * 0.49);
+                    f.put(
+                        "wisteria",
+                        face(
+                            center + 0.18 * t,
+                            height - 0.03 - 0.28 * drape(),
+                            0.27 + drape() * 0.18,
+                        ),
+                        size,
+                        yaw + TAU * drape(),
+                        0.93 + 0.15 * drape(),
+                        b,
+                    );
+                }
+            }
+            // Fine blades overlap the border between gravel, ferns and stones.
+            let blades = [22, 10, 15][profile];
+            for i in 0..blades {
+                let along = ((i as f32 * golden + phase).fract() - 0.5) * cell;
+                let inset = drape() * 0.36 + 0.43;
+                let height = (1.3 - inset) * (0.34 + drape() * 1.14);
+                f.put(
+                    "sungrass",
+                    face(along, 0., inset),
+                    height,
+                    drape() * TAU,
+                    0.85 + drape() * 0.22,
+                    b,
+                );
+            }
+        }
         for i in 0..count {
             let along = ((phase + golden * i as f32).fract() - 0.5) * cell;
             let point = face(
@@ -329,6 +386,118 @@ impl Edge {
     }
 }
 impl Scene {
+    // The stream only runs on the north/east banks. Tuck houses into the dry
+    // hedges, clear their front steps and keep the walking lane open.
+    pub(super) fn furnish_verges(&self, f: &mut Frame, g: &Game, profile: usize) {
+        let mut clearings = Vec::new();
+        for name in ["saw", "bell", "fuel", "mushroom"] {
+            for item in f.groups.get(name).into_iter().flatten() {
+                clearings.push((Vec3::from(item.point), 0.66_f32.powi(2)));
+            }
+        }
+        let mut houses = Vec::new();
+        for path in f.groups.get("path").into_iter().flatten() {
+            let p = Vec3::from(path.point);
+            let [x, _, z] = (p / self.cell).round().to_array().map(|n| n as i32);
+            let distance = (x - g.x.round() as i32)
+                .abs()
+                .max((z - g.z.round() as i32).abs());
+            if distance > self.profiles[profile].detail.min(4) || g.tile(x, z) != Tile::Path {
+                continue;
+            }
+            let west = g.tile(x - 1, z) == Tile::Wall;
+            let south = g.tile(x, z + 1) == Tile::Wall;
+            let entrance = z == g.height as i32 - 3 && west && x % 2 == 1;
+            let mut r = generator((x as u32 * 731 + z as u32) ^ g.seed as u32 ^ 0x75ed607a);
+            if !(west || south) || (!entrance && r() > 0.083) {
+                continue;
+            }
+            let inward = if west { Vec3::X } else { -Vec3::Z };
+            let tangent = inward.cross(Vec3::Y);
+            let along = if entrance { 0.39 } else { r() * 1.34 - 0.67 };
+            let center = p - inward * (self.cell * 0.5 - 0.44) + tangent * along;
+            if clearings
+                .iter()
+                .any(|&(at, _)| at.distance_squared(center) < 1.32_f32.powi(2))
+            {
+                continue;
+            }
+            if f.groups.get("rose_arch").into_iter().flatten().any(|a| {
+                let [c, s] = a.rotation;
+                let diff = Vec3::from(a.point) - center;
+                diff.length_squared() < 4. && diff.dot(Vec3::new(-s, 0., c)).abs() < 0.93
+            }) {
+                continue;
+            }
+            let angle = inward.x.atan2(-inward.z) + if entrance { 0.91 } else { r() - 0.5 };
+            let scale = if entrance { 1. } else { 0.74 + r() * 0.32 };
+            let name = if r() < 0.5 {
+                "star_cottage"
+            } else {
+                "bell_cottage"
+            };
+            let biome = g.biome(x, z);
+            houses.push((name, center, scale, angle, biome));
+            clearings.push((center, (0.72 * scale).powi(2)));
+            let front = Vec3::new(angle.sin(), 0., -angle.cos());
+            clearings.push((center + front * scale * 0.49, (0.49 * scale).powi(2)));
+        }
+        for name in [
+            "fern",
+            "mossrock",
+            "sprig",
+            "laurel",
+            "blush",
+            "blue",
+            "briar",
+            "lacecap",
+            "daisies",
+            "garden_lamp",
+            "honeycaps",
+            "grass",
+            "sungrass",
+            "flowers0",
+            "flowers1",
+            "flowers2",
+            "flowers3",
+        ] {
+            if let Some(plants) = f.groups.get_mut(name) {
+                plants.retain(|v| {
+                    v.point[1] > 1.48
+                        || clearings.iter().all(|&(at, radius2)| {
+                            at.distance_squared(Vec3::from(v.point).with_y(0.)) > radius2
+                        })
+                });
+            }
+        }
+        for (name, at, scale, yaw, biome) in houses {
+            f.put(name, at, scale, yaw, 1., biome);
+            f.put("contact", at, 1.93 * scale, yaw, 0.84, biome);
+            if name == "star_cottage" {
+                // Top of the leaning chimney in the cottage's local coordinates.
+                let chimney =
+                    at + glam::Quat::from_rotation_y(-yaw) * Vec3::new(0.274, 1.059, 0.032) * scale;
+                let t = g.elapsed + at.z;
+                for k in 0..12 {
+                    let age = (t * 0.34 + k as f32 / 12.).fract();
+                    let drift = Vec3::new(
+                        0.18 * age + 0.078 * (t * 2.2 - 9. * age).sin(),
+                        1.08,
+                        0.1 * (t + age * 7.).sin(),
+                    );
+                    f.put(
+                        "wisp",
+                        chimney + drift * age * scale,
+                        (0.14 + 0.52 * age) * scale,
+                        t + age * 4.,
+                        0.3 * (1. - age).powi(2),
+                        biome,
+                    );
+                }
+            }
+        }
+    }
+
     pub(super) fn borders(
         &self,
         f: &mut Frame,
@@ -490,4 +659,43 @@ fn the_roses_clear_the_arched_leaf_canopy() {
             assert!(outer > thickness * 0.56, "rose overlaps the leaves");
         }
     }
+}
+
+#[test]
+fn the_entrance_has_a_clear_lane_below_the_pendants_and_beside_the_cottage() {
+    let scene = Scene::parse(include_bytes!("../../assets/scene.json")).unwrap();
+    let config = garden::Config::parse(include_bytes!("../../assets/world.json")).unwrap();
+    for seed in [1, 2, 7, 19, 87] {
+        let garden = Game::new(&config, 1, seed).unwrap();
+        let start = Vec3::new(garden.x, 0., garden.z - 1.) * scene.cell;
+        for profile in 0..3 {
+            let frame = scene.frame(&garden, 1., profile, 0., 0.);
+            let mut houses = ["star_cottage", "bell_cottage"]
+                .iter()
+                .flat_map(|name| frame.groups.get(*name).into_iter().flatten());
+            let house = houses
+                .find(|i| Vec3::from(i.point).distance(start) < scene.cell * 0.5)
+                .unwrap();
+            assert!(house.point[0] + 0.53 * house.scale < start.x - 0.55);
+            assert!(house.rotation[1] > 0. && house.rotation[0] < 0.);
+            assert!(
+                frame.groups["chime"]
+                    .iter()
+                    .all(|i| i.point[1] - 0.68 * i.scale > scene.eye + 0.6)
+            );
+            assert_eq!(
+                frame.groups["chime"].len(),
+                3 * frame.groups["rose_arch"].len()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_missing_or_zero_animal_scale_is_rejected_before_animating() {
+    let mut scene = Scene::parse(include_bytes!("../../assets/scene.json")).unwrap();
+    scene.planting.animal_scales.insert("stag".into(), 0.);
+    assert!(!scene.planting.valid());
+    scene.planting.animal_scales.remove("stag");
+    assert!(!scene.planting.valid());
 }

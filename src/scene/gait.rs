@@ -149,6 +149,52 @@ impl Pose {
                 }
             }
         }
+        // A small fan of dust hangs over the last push-off. Measure the age
+        // in strides so that the origin stays behind on the path.
+        if self.travel.progress > 0. {
+            let stride = self.travel.progress * self.cycles;
+            let cadence = if self.gait == Gait::Trot { 2. } else { 1. };
+            let phase = (stride * cadence).fract();
+            let age = ((phase - 0.1) / 0.82).clamp(0., 1.);
+            if age > 0. && age < 1. {
+                let foot = if self.gait == Gait::Trot { 0.19 } else { 0. };
+                let side = if (stride * cadence).floor() % 2. == 0. {
+                    1.
+                } else {
+                    -1.
+                };
+                let z = foot + phase * self.length / cadence;
+                let arc = 4. * age * (1. - age);
+                for sign in [-1., 1.] {
+                    let trail = Vec3::new(
+                        side * (0.058 + sign * (0.04 + age * 0.1)),
+                        0.025 + age * 0.072,
+                        z,
+                    );
+                    f.put(
+                        "wisp",
+                        world(trail),
+                        scale * (0.085 + age * 0.26),
+                        yaw,
+                        0.27 * arc * (1. - age),
+                        biome,
+                    );
+                }
+                let petal = Vec3::new(
+                    side * (0.071 + 0.19 * age),
+                    0.015 + 0.105 * arc,
+                    z + age * 0.085,
+                );
+                f.put(
+                    "windpetal",
+                    world(petal),
+                    scale * 0.74 * arc,
+                    age * TAU,
+                    0.96,
+                    biome,
+                );
+            }
+        }
         f.put(name, world(self.offset), scale, yaw, 1., biome);
         f.poses.entry(name.into()).or_default().push(self);
     }

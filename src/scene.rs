@@ -146,6 +146,9 @@ impl Scene {
                 "grass",
                 "pebble",
                 "tree",
+                "sungrass",
+                "wisteria",
+                "windpetal",
             ])
         {
             if !names.iter().any(|name| name == id) {
@@ -153,7 +156,7 @@ impl Scene {
             }
         }
         for id in [
-            "sprig", "blush", "blue", "fern", "boughs", "contact", "spangle",
+            "sprig", "blush", "blue", "fern", "boughs", "contact", "spangle", "wisp",
         ] {
             if !self.planting.sprays.iter().any(|s| s.name == id) {
                 return Err(format!("scene.json: Oberfläche {id} fehlt"));
@@ -205,7 +208,11 @@ impl Scene {
         let mut f = Frame::default();
         let q = self.profiles[profile];
         let center = Vec3::new(g.x * self.cell, 0., g.z * self.cell);
-        let eye = center + Vec3::Y * (self.eye + stride.sin() * self.walking[0]);
+        let [lift, sway] = self.walking;
+        let right = Vec3::new(g.yaw.cos(), 0., g.yaw.sin());
+        let eye = center
+            + Vec3::Y * (self.eye + lift * stride.sin().powi(2))
+            + right * (stride.sin() * lift * sway);
         let dir = Vec3::new(
             g.yaw.sin() * g.pitch.cos(),
             g.pitch.sin(),
@@ -373,6 +380,23 @@ impl Scene {
                         b,
                     );
                 }
+                if distance <= 3 {
+                    // A separate sequence keeps the stones fixed as the wind changes.
+                    let mut wind = generator(key.rotate_left(9));
+                    for _ in 0..4 {
+                        let age = (wind() + g.elapsed * (0.117 + 0.073 * wind())).fract();
+                        let swirl = wind() * TAU + age * 11.;
+                        let offset = Vec3::new(
+                            (wind() - 0.5) * 2.12 + 0.28 * swirl.sin() + 0.67 * (age - 0.5),
+                            (1. - age) * 3.15 + 0.08 * (swirl * 2.1).cos(),
+                            (wind() - 0.5) * 2.26 + 0.27 * swirl.cos(),
+                        );
+                        let p = pos + offset;
+                        let fade = (age.min(1. - age) * 8.).min(1.)
+                            * (p.distance(eye) - 0.25).clamp(0., 1.);
+                        f.put("windpetal", p, (0.73 + wind() * 0.72) * fade, swirl, 1., b);
+                    }
+                }
                 for _ in 0..self.pebbles {
                     let offset = Vec3::new(r() - 0.5, 0., r() - 0.5) * self.cell;
                     f.put(
@@ -396,12 +420,17 @@ impl Scene {
             None
         };
         for i in &g.items {
-            let location = Vec3::new(i.x * self.cell, 0., i.z * self.cell);
+            let [x, z] = i.position();
+            let location = Vec3::new(x * self.cell, 0., z * self.cell);
             if location.distance(eye) > far + self.cell {
                 continue;
             }
             let b = g.biome(i.x.round() as i32, i.z.round() as i32);
-            let yaw = if i.kind == "key" { g.elapsed } else { i.yaw };
+            let yaw = match i.kind.as_str() {
+                "key" => g.elapsed,
+                "bell" | "saw" | "mushroom" => std::f32::consts::FRAC_PI_4,
+                _ => i.yaw,
+            };
             let name = if Some(i.id) == visitor {
                 "stag"
             } else if g.won && i.kind == "gate" {
@@ -409,13 +438,20 @@ impl Scene {
             } else {
                 &i.kind
             };
-            let size = self.planting.animal_scales.get(name).copied().unwrap_or(1.);
+            let size = match name {
+                "bell" | "saw" => 0.79,
+                "mushroom" => 0.87,
+                _ => self.planting.animal_scales.get(name).copied().unwrap_or(1.),
+            };
             if let Some(travel) = i.travel() {
                 let pose = gait::Pose::new(name, i, travel, g.elapsed, self.cell / size);
                 pose.place(&mut f, name, location, size, b);
                 continue;
             }
             f.put(name, location, size, yaw, 1., b);
+            if matches!(name, "saw" | "bell" | "fuel" | "mushroom") {
+                f.put("contact", location, 1.52 * size, yaw, 0.68, b);
+            }
             if matches!(name, "oak" | "willow") {
                 for k in 0..15 {
                     let a = k as f32 * 2.4;
@@ -443,7 +479,7 @@ impl Scene {
                     let offset = Vec3::new(turn.sin(), phase * a.height * 0.35, turn.cos()) * 0.45;
                     f.put(
                         "spore",
-                        location + offset + Vec3::Y * *h,
+                        location + (offset + Vec3::Y * *h) * size,
                         a.size * (phase * TAU * 0.5).sin(),
                         turn,
                         1.,
@@ -471,6 +507,7 @@ impl Scene {
                 )
             }
         }
+        self.furnish_verges(&mut f, g, profile);
         butterflies::flutter(&mut f, g, self, profile);
         self.illuminate(&mut f, eye);
         f
@@ -753,4 +790,25 @@ fn planting_models_are_checked_before_the_first_frame() {
         s.check_models(&names)
             .is_err_and(|message| message.contains("briar"))
     );
+}
+
+#[test]
+fn the_pickup_prompt_and_model_share_a_position_off_the_guides_path() {
+    let scene = Scene::parse(include_bytes!("../assets/scene.json")).unwrap();
+    let config = garden::Config::parse(include_bytes!("../assets/world.json")).unwrap();
+    let mut g = Game::new(&config, 1, 2).unwrap();
+    for name in ["saw", "bell", "fuel", "mushroom"] {
+        let item = g.items.iter().find(|i| i.kind == name).unwrap();
+        let [x, z] = item.position();
+        assert!((x - item.x).abs() >= 0.2 && (z - item.z).abs() >= 0.2);
+        g.x = x;
+        g.z = z;
+        assert_eq!(g.target().map(|t| t.0), Some(item.id));
+        let f = scene.frame(&g, 1., 0, 0., 0.);
+        assert!(
+            f.groups[name]
+                .iter()
+                .any(|i| i.point == [x * scene.cell, 0., z * scene.cell])
+        );
+    }
 }
