@@ -1,0 +1,360 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+use bytemuck::{Pod, Zeroable};
+use garden::Game;
+use glam::{
+    Vec3,
+    camera::rh::{proj::directx, view},
+};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+#[derive(Deserialize)]
+pub struct Scene {
+    pub version: u8,
+    pub unit: String,
+    pub cell: f32,
+    pub eye: f32,
+    pub fov: f32,
+    pub near: f32,
+    pub sun: [f32; 3],
+    pub sky: [[f32; 3]; 4],
+    pub haze: [[f32; 3]; 4],
+    pub profiles: [Quality; 3],
+    pub walking: [f32; 2],
+    pub border: f32,
+    pub flowers: usize,
+    pub pebbles: usize,
+    pub tree_chance: f32,
+    pub path: [[f32; 3]; 4],
+    pub animations: Vec<String>,
+    pub biomes: [String; 4],
+    pub aura: BTreeMap<String, f32>,
+    pub swirl: Swirl,
+    pub dirt: [f32; 3],
+    pub blade: [f32; 3],
+    pub clipping: f32,
+}
+#[derive(Deserialize)]
+pub struct Swirl {
+    pub radius: f32,
+    pub height: f32,
+    pub count: usize,
+    pub duration: f32,
+    pub size: f32,
+}
+#[derive(Deserialize, Clone, Copy)]
+pub struct Quality {
+    pub scale: f32,
+    pub range: i32,
+    pub detail: i32,
+    pub shadow: u32,
+    pub light_span: f32,
+    pub samples: u32,
+    pub fps: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+pub struct Instance {
+    pub point: [f32; 3],
+    pub scale: f32,
+    pub rotation: [f32; 2],
+    pub tint: f32,
+    pub biome: f32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+pub struct Camera {
+    pub vp: [[f32; 4]; 4],
+    pub inv: [[f32; 4]; 4],
+    pub light: [[f32; 4]; 4],
+    pub eye: [f32; 4],
+    pub sun: [f32; 4],
+    pub sky: [f32; 4],
+    pub haze: [f32; 4],
+    pub dirt: [f32; 4],
+    pub blade: [f32; 4],
+}
+#[derive(Default)]
+pub struct Frame {
+    pub camera: Camera,
+    pub groups: BTreeMap<String, Vec<Instance>>,
+}
+
+use garden::Tile;
+use std::f32::consts::{FRAC_PI_2, TAU};
+fn sample(mut key: u32) -> f32 {
+    key ^= key >> 16;
+    key = key.wrapping_mul(0x7feb352d);
+    key ^= key >> 15;
+    key = key.wrapping_mul(0x846ca68b);
+    (key >> 8) as f32 / 16777216.
+}
+impl Frame {
+    fn put(&mut self, model: &str, at: Vec3, size: f32, yaw: f32, tint: f32, biome: usize) {
+        let instances = if let Some(batch) = self.groups.get_mut(model) {
+            batch
+        } else {
+            self.groups.entry(model.into()).or_default()
+        };
+        instances.push(Instance {
+            point: at.to_array(),
+            scale: size,
+            rotation: [yaw.cos(), yaw.sin()],
+            tint,
+            biome: biome as f32,
+        })
+    }
+}
+impl Scene {
+    pub fn parse(b: &[u8]) -> Result<Self, String> {
+        let s: Self = serde_json::from_slice(b).map_err(|e| format!("scene.json: {e}"))?;
+        if s.unit != "m"
+            || s.version != 1
+            || s.near <= 0.
+            || s.cell <= 0.
+            || s.eye <= 0.
+            || !(30.0..130.).contains(&s.fov)
+            || s.sun[1] <= 0.
+            || s.profiles.iter().any(|q| {
+                q.range < 2 || q.scale <= 0. || q.samples == 0 || q.fps == 0 || q.light_span <= 0.
+            })
+        {
+            return Err("scene.json: Kamera, Licht, Grafikprofil oder Einheiten ungültig".into());
+        }
+        Ok(s)
+    }
+    pub fn frame(&self, g: &Game, aspect: f32, profile: usize, stride: f32, surge: f32) -> Frame {
+        let mut f = Frame::default();
+        let q = self.profiles[profile];
+        let center = Vec3::new(g.x * self.cell, 0., g.z * self.cell);
+        let eye = center + Vec3::Y * (self.eye + stride.sin() * self.walking[0]);
+        let dir = Vec3::new(
+            g.yaw.sin() * g.pitch.cos(),
+            g.pitch.sin(),
+            -g.yaw.cos() * g.pitch.cos(),
+        );
+        let view = view::look_to_mat4(eye, dir, Vec3::Y);
+        let far = self.cell * q.range as f32;
+        let vp = directx::perspective(self.fov.to_radians(), aspect, self.near, far) * view;
+        let span = q.light_span;
+        let sun = Vec3::from(self.sun).normalize();
+        let focus = eye + dir * (span * 0.2);
+        let light = directx::orthographic(
+            -span * 0.5,
+            span * 0.5,
+            -span * 0.5,
+            span * 0.5,
+            self.near,
+            span * 3.,
+        ) * view::look_at_mat4(focus + sun * span, focus, Vec3::Y);
+        let (px, pz) = (g.x.round() as i32, g.z.round() as i32);
+        let biome = g.biome(px, pz);
+        f.camera = Camera {
+            vp: vp.to_cols_array_2d(),
+            inv: vp.inverse().to_cols_array_2d(),
+            light: light.to_cols_array_2d(),
+            eye: eye.extend(g.elapsed).to_array(),
+            sun: sun.extend(far).to_array(),
+            sky: Vec3::from(self.sky[biome]).extend(surge).to_array(),
+            haze: Vec3::from(self.haze[biome])
+                .extend(if biome == 3 { 1. } else { 0. })
+                .to_array(),
+            dirt: Vec3::from(self.dirt).extend(self.cell).to_array(),
+            blade: Vec3::from(self.blade).extend(self.clipping).to_array(),
+        };
+        let open = |x, z| matches!(g.tile(x, z), Tile::Path | Tile::Cut);
+        let radius = q.range;
+        for z in (pz - radius).max(0)..=(pz + radius).min(g.height as i32 - 1) {
+            for x in (px - radius).max(0)..=(px + radius).min(g.width as i32 - 1) {
+                let distance = (x - px).abs().max((z - pz).abs());
+                let pos = Vec3::new(x as f32 * self.cell, 0., z as f32 * self.cell);
+                if distance > q.detail
+                    && ((pos - eye).dot(dir) < -self.cell || pos.distance(eye) > far + self.cell)
+                {
+                    continue;
+                }
+                let b = g.biome(x, z);
+                let mut key = (x as u32 * 397 + z as u32) ^ g.seed as u32;
+                let mut r = || {
+                    key = key.wrapping_add(0x9e3779b9);
+                    sample(key)
+                };
+                let tint = 0.88 + r() * 0.22;
+                let tile = g.tile(x, z);
+                if tile == Tile::Wall {
+                    if r() < self.tree_chance {
+                        f.put("tree", pos, 0.84 + 0.46 * r(), r() * TAU, tint, b)
+                    }
+                    if [(-1, 0), (1, 0), (0, 1), (0, -1)]
+                        .iter()
+                        .any(|(i, j)| open(x + i, z + j))
+                    {
+                        f.put(
+                            &format!("hedge{b}"),
+                            pos,
+                            1.,
+                            FRAC_PI_2 * (r() * 4.).floor(),
+                            tint,
+                            b,
+                        );
+                    }
+                    continue;
+                }
+                f.put("path", pos, self.cell, 0., 1., b);
+                if matches!(tile, Tile::Weak | Tile::Cut) {
+                    let angle = if open(x - 1, z) && open(x + 1, z) {
+                        FRAC_PI_2
+                    } else {
+                        0.
+                    };
+                    f.put(
+                        if tile == Tile::Weak { "weak" } else { "cut" },
+                        pos,
+                        1.,
+                        angle,
+                        1.,
+                        b,
+                    );
+                }
+                if distance > q.detail {
+                    continue;
+                }
+                for (i, j) in [(-1, 0), (1, 0), (0, 1), (0, -1)] {
+                    if g.tile(x + i, z + j) != Tile::Wall {
+                        continue;
+                    }
+                    let axis = Vec3::new(i as f32, 0., j as f32);
+                    let tangent = axis.cross(Vec3::Y);
+                    for k in 0..self.flowers {
+                        let delta = (k as f32 + r()) / self.flowers as f32 - 0.5;
+                        let foot = pos
+                            + (axis * (self.border + r() * 0.042) + tangent * delta) * self.cell;
+                        if r() < 0.5 {
+                            f.put(
+                                &format!("flowers{b}"),
+                                foot,
+                                0.63 + 0.69 * r(),
+                                r() * TAU,
+                                tint,
+                                b,
+                            )
+                        }
+                        f.put(
+                            "grass",
+                            foot - tangent * 0.23,
+                            0.72 + r() * 0.58,
+                            r() * TAU,
+                            tint,
+                            b,
+                        );
+                    }
+                }
+                for _ in 0..self.pebbles {
+                    let offset = Vec3::new(r() - 0.5, 0., r() - 0.5) * self.cell;
+                    f.put(
+                        "pebble",
+                        pos + offset,
+                        0.32 + r() * 0.66,
+                        r() * TAU,
+                        tint,
+                        b,
+                    )
+                }
+            }
+        }
+        for i in &g.items {
+            let location = Vec3::new(i.x * self.cell, 0., i.z * self.cell);
+            if location.distance(eye) > far + self.cell {
+                continue;
+            }
+            let b = g.biome(i.x.round() as i32, i.z.round() as i32);
+            let yaw = if i.kind == "key" { g.elapsed } else { i.yaw };
+            f.put(&i.kind, location, 1., yaw, 1., b);
+            if let Some(h) = self.aura.get(&i.kind) {
+                let a = &self.swirl;
+                for k in 0..12u32 {
+                    let phase = (g.elapsed * 0.35 + sample(k + 1)).fract();
+                    let turn = g.elapsed + sample(k + 17) * TAU;
+                    let offset = Vec3::new(turn.sin(), phase * a.height * 0.35, turn.cos()) * 0.45;
+                    f.put(
+                        "spore",
+                        location + offset + Vec3::Y * *h,
+                        a.size * (phase * TAU * 0.5).sin(),
+                        turn,
+                        1.,
+                        b,
+                    )
+                }
+            }
+        }
+        if surge > 0. {
+            let a = &self.swirl;
+            for k in 0..a.count as u32 {
+                let theta = sample(k) * TAU + g.elapsed;
+                let p = Vec3::new(
+                    theta.cos() * a.radius,
+                    (sample(k + 256) + g.elapsed * 0.4).fract() * a.height,
+                    theta.sin() * a.radius,
+                );
+                f.put(
+                    "spore",
+                    center + p,
+                    a.size * (0.5 + sample(k + 123)) * surge,
+                    theta,
+                    1.,
+                    biome,
+                )
+            }
+        }
+        f
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sample(size: usize) -> (Scene, Game) {
+        let s = Scene::parse(include_bytes!("../assets/scene.json")).unwrap();
+        let c = garden::Config::parse(include_bytes!("../assets/world.json")).unwrap();
+        (s, Game::new(&c, size, 7).unwrap())
+    }
+    #[test]
+    fn moving_the_eye_does_not_move_the_path() {
+        let (mut s, g) = sample(0);
+        let a = s.frame(&g, 1., 0, 0., 0.);
+        s.eye *= 2.;
+        let b = s.frame(&g, 1., 0, 0., 0.);
+        assert_ne!(a.camera.vp, b.camera.vp);
+        assert_eq!(a.groups["path"][0].point, b.groups["path"][0].point);
+    }
+    #[test]
+    fn near_tiles_are_rendered_for_either_profile() {
+        let (s, g) = sample(3);
+        for p in 0..s.profiles.len() {
+            let f = s.frame(&g, 1., p, 0., 0.);
+            assert!(f.groups.get("path").is_some_and(|group| {
+                group
+                    .iter()
+                    .any(|i| i.point[0] == g.x * s.cell && i.point[2] == g.z * s.cell)
+            }));
+            assert!(f.groups["path"].len() < g.width * g.height / 2);
+            assert!(f.groups.keys().any(|s| s.starts_with("hedge")));
+        }
+    }
+    #[test]
+    fn wandeln_adds_visible_spores() {
+        let (s, g) = sample(0);
+        let n = |amount| {
+            s.frame(&g, 1., 1, 0., amount)
+                .groups
+                .get("spore")
+                .map_or(0, Vec::len)
+        };
+        assert!(n(0.7) > n(0.));
+    }
+    #[test]
+    fn rejects_negative_view_depth() {
+        let mut raw: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../assets/scene.json")).unwrap();
+        raw["near"] = (-1).into();
+        assert!(Scene::parse(&serde_json::to_vec(&raw).unwrap()).is_err())
+    }
+}

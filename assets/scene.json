@@ -1,0 +1,16 @@
+{
+ "version":1,"unit":"m","cell":3.2,"eye":1.53,"fov":66,"near":0.052,
+ "sun":[-0.58,0.86,-0.39],"sky":[[0.29,0.66,0.93],[0.3,0.65,0.89],[0.25,0.62,0.69],[0.16,0.17,0.43]],
+ "haze":[[1,0.93,0.74],[0.86,0.96,1],[0.98,0.9,0.63],[0.65,0.5,0.76]],
+ "profiles":[
+ {"scale":1,"range":12,"detail":6,"shadow":2048,"light_span":36,"samples":4,"fps":60},
+ {"scale":0.535,"range":7,"detail":3,"shadow":512,"light_span":20,"samples":1,"fps":30},
+ {"scale":0.57,"range":9,"detail":4,"shadow":1024,"light_span":26,"samples":1,"fps":45}],
+ "walking":[0.033,0.68],"border":0.42,"flowers":3,"pebbles":8,"tree_chance":0.083,
+ "path":[[-0.5,0,-0.5],[-0.5,0,0.5],[0.5,0,0.5],[0.5,0,-0.5]],
+ "animations":["fox","squirrel","rabbit","bird","frog","mill"],
+ "biomes":["Rosengarten","Hortensienhain","Farnwald","Pilzgarten"],
+ "aura":{"key":0.83,"fuel":0.62,"saw":0.65,"mushroom":1.2,"gate":2.7,"bell":1.8},
+ "swirl":{"radius":1.65,"height":3.1,"count":210,"duration":2.6,"size":0.027},
+ "dirt":[0.84,0.704,0.513],"blade":[0.44,0.57,0.19],"clipping":0.04
+}
