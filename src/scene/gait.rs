@@ -247,6 +247,16 @@ impl Pose {
 
     fn leg(&self, hip: Vec3, vertices: &mut [Vertex]) {
         let (mut delta, twist) = self.foot(hip);
+        // The toes curl down on push-off, reach forward before landing,
+        // and stay exactly flat while weight is on the foot.
+        let lift = ((delta.y + self.offset.y) / (hip.y * 0.32)).clamp(0., 1.);
+        let flex = if self.fox && self.travel.turn == 0. {
+            let lag = delta.z - hip.z.signum() * 0.055;
+            (-lag * 6. - 0.16) * lift
+        } else {
+            0.
+        };
+        let wrist = hip.with_y(0.055);
         let sole = vertices
             .iter()
             .map(|v| v.position[1])
@@ -261,6 +271,11 @@ impl Pose {
             let knee = 4. * t * (1. - t);
             let mut n = Vec3::from(v.normal);
             let mut at = p;
+            if flex != 0. && p.y < 0.107 {
+                let roll = Quat::from_rotation_x(flex * smooth((0.107 - p.y) / 0.052));
+                at = wrist + roll * (at - wrist);
+                n = roll * n;
+            }
             if twist != 0. && t > 0. {
                 let rot = Quat::from_rotation_y(twist * t);
                 at = hip + rot * (p - hip);
@@ -314,6 +329,22 @@ impl Pose {
                             * Quat::from_rotation_x(-0.55 * self.pitch + 0.066 * beat - 0.09 * air),
                     ),
                     "ear" => tilt(Quat::from_rotation_x(air * 0.66 + 0.11 * beat)),
+                    "tail" if self.fox => {
+                        // The brush follows the hips at its root. The flexible
+                        // white tip lags behind a turn and sweeps a gentler arc.
+                        let root = Quat::from_rotation_x(0.13 * beat)
+                            * Quat::from_rotation_y(0.29 * turning + 0.12 * beat);
+                        let tip =
+                            Quat::from_rotation_y(0.22 * (clock * 2.35).sin() + 0.20 * turning)
+                                * Quat::from_rotation_x(0.125 * (clock * 2.73 - 0.8).sin());
+                        for v in vertices {
+                            let p = Vec3::from(v.position) - at;
+                            let weight = smooth((p.length() - 0.12) / 0.46);
+                            let rotation = root * Quat::IDENTITY.lerp(tip, weight);
+                            v.position = (at + rotation * p).into();
+                            v.normal = (rotation * Vec3::from(v.normal)).into();
+                        }
+                    }
                     "tail" => tilt(
                         Quat::from_rotation_x(0.18 * beat + 0.23 * air)
                             * Quat::from_rotation_y(0.44 * turning + 0.14 * beat),

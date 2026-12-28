@@ -1367,3 +1367,60 @@ fn ray_source(garden: &str, ray: &str) -> String {
         garden.replace("fn mirror_sample(", "fn fallback_sample(")
     )
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+#[ignore = "checks the startup error path and the optional Metal water pipeline"]
+fn metal_startup_and_reflected_pixels() -> Result<(), String> {
+    use crate::{controls::Layout, session::Page};
+    use garden::{Config, Game, Store};
+    let read = |name: &str| {
+        std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("assets")
+                .join(name),
+        )
+        .map_err(|e| e.to_string())
+    };
+    let partial = |name: &str| {
+        if name == "shaders/fauna.wgsl" {
+            Ok(Vec::new())
+        } else {
+            read(name)
+        }
+    };
+    let size = [640, 400];
+    let format = TextureFormat::Rgba8UnormSrgb;
+    let broken = Renderer::new(Context::new(&instance(), None)?, format, size, &partial);
+    assert!(matches!(broken,Err(ref message) if message.contains("animal_light")));
+    let mut r = Renderer::new(Context::new(&instance(), None)?, format, size, &read)?;
+    let mut session = Session::new(
+        Layout::parse(&read("ui/layout.json")?)?,
+        Config::parse(&read("world.json")?)?,
+        Store::new(std::env::temp_dir()),
+    );
+    let mut game = Game::new(&session.config, 1, 1)?;
+    game.pitch -= 6_f32.to_radians();
+    session.game = Some(game);
+    session.page = Page::Play;
+    let out = r.ctx.texture(
+        size,
+        format,
+        1,
+        TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        None,
+    );
+    let primary = r.read_frame(&out, &session)?;
+    if r.reflections.take().is_some() {
+        let fallback = r.read_frame(&out, &session)?;
+        let count = (309..400)
+            .flat_map(|y| (260..374).map(move |x| (y * 640 + x) * 4))
+            .filter(|&i| primary[i].abs_diff(fallback[i]) > 10)
+            .count();
+        assert!(
+            count > 200,
+            "only {count} changed pixels in the fox reflection"
+        );
+    }
+    Ok(())
+}
