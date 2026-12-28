@@ -40,7 +40,7 @@ impl Game {
     }
 
     pub fn hint_elapsed(&self) -> Option<f32> {
-        (self.hint_time > 0.).then(|| self.config.hint_seconds - self.hint_time)
+        (self.hint_time > 0.).then_some(self.config.hint_seconds - self.hint_time)
     }
 
     pub fn new(config: &Config, size: usize, seed: u64) -> Result<Self, String> {
@@ -174,7 +174,10 @@ impl Game {
                 .ok_or("assets/world.json: kein Platz für Fundstücke")?;
             let yaw = self.random([0., TAU]);
             if self.items.iter().all(|i| i.motion.is_none()) && ANIMALS.contains(&kind) {
-                self.add(kind, start.0, start.1 - 1, self.config.gate.yaw);
+                // A fox waits at an angle at the entrance and looks back at
+                // the visitor. Its pivot steps start every eighth turn.
+                let side = if kind == "fox" { TAU * 0.125 } else { 0. };
+                self.add(kind, start.0, start.1 - 1, self.config.gate.yaw + side);
                 // Let the visitor meet their first guide before it turns away.
                 self.items.last_mut().unwrap().motion =
                     Some(Motion::waiting(self.config.animal_pause[1]));

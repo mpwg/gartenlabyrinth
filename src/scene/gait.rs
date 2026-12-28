@@ -20,6 +20,8 @@ pub(crate) struct Pose {
     clock: f32,
     travel: Travel,
     yaw: f32,
+    glance: f32,
+    fox: bool,
     cycles: f32,
     length: f32,
     // Fraction of a leap spent airborne, parabola height, and body pitch.
@@ -74,6 +76,8 @@ impl Pose {
             clock,
             travel,
             yaw: item.yaw,
+            glance: 0.,
+            fox: name == "fox",
             cycles,
             length,
             air: 0.,
@@ -111,8 +115,19 @@ impl Pose {
         pose
     }
 
-    pub(super) fn place(self, f: &mut Frame, name: &str, at: Vec3, scale: f32, biome: usize) {
+    pub(super) fn place(mut self, f: &mut Frame, name: &str, at: Vec3, scale: f32, biome: usize) {
         let yaw = self.yaw;
+        if name == "fox" {
+            // Ease the gaze out as the path takes the fox away. A sine
+            // keeps the turn continuous even behind the animal.
+            let toward = Vec3::from_slice(&f.camera.eye) - at;
+            let angle = yaw - toward.x.atan2(-toward.z);
+            self.glance = angle.sin()
+                * 1.15
+                * smooth((6. - toward.length()) / 2.4)
+                * (1.
+                    - smooth(self.travel.progress * 5.) * smooth((1. - self.travel.progress) * 5.));
+        }
         let world = |local: Vec3| at + Quat::from_rotation_y(-yaw) * (local * scale);
         let ground = world(self.offset.with_y(0.));
         let shadow = if self.gait == Gait::Trot { 1.19 } else { 0.83 };
@@ -126,7 +141,7 @@ impl Pose {
         );
         if self.gait == Gait::Trot {
             let joints = if name == "fox" {
-                [[0.059, 0.28, -0.13], [0.07, 0.28, 0.149]]
+                [[0.069, 0.28, -0.13], [0.07, 0.28, 0.149]]
             } else {
                 [[0.058, 0.495, -0.169], [0.059, 0.495, 0.181]]
             };
@@ -137,6 +152,9 @@ impl Pose {
                     let paw = hip.with_y(0.) + delta + self.offset;
                     let shade = (0.63 - paw.y * 6.).max(0.);
                     if shade > 0. {
+                        if paw.y < 0.008 {
+                            f.touch_water(world(paw.with_y(0.)));
+                        }
                         f.put(
                             "contact",
                             world(paw.with_y(0.) - Quat::from_rotation_y(twist) * Vec3::Z * 0.016),
@@ -148,6 +166,8 @@ impl Pose {
                     }
                 }
             }
+        } else if self.arc < 0.015 {
+            f.touch_water(ground);
         }
         // A small fan of dust hangs over the last push-off. Measure the age
         // in strides so that the origin stays behind on the path.
@@ -208,8 +228,11 @@ impl Pose {
         if self.travel.turn != 0. {
             // Two cycles per right angle. Counter-rotate the planted sole
             // around the body so its position and direction both stay fixed.
-            let distance = self.yaw.rem_euclid(FRAC_PI_2) / FRAC_PI_4;
-            let (lag, lift) = step(distance, 2., stagger);
+            // The fox can start at 45 degrees. Split the swing across
+            // that landing so there is no jump into a half-raised foot.
+            let span = if self.fox { FRAC_PI_4 } else { FRAC_PI_2 };
+            let distance = self.yaw.rem_euclid(span) / FRAC_PI_4;
+            let (lag, lift) = step(distance, span / FRAC_PI_4, stagger);
             let twist = lag * FRAC_PI_4;
             let base = hip.with_y(0.);
             let target = Quat::from_rotation_y(twist) * (base + rest);
@@ -254,7 +277,12 @@ impl Pose {
         }
     }
 
-    pub(crate) fn vertices(&self, lib: &Library, name: &str) -> Vec<Vertex> {
+    #[cfg(test)]
+    fn vertices(&self, lib: &Library, name: &str) -> Vec<Vertex> {
+        self.vertices_at(lib, name, 0)
+    }
+
+    pub(crate) fn vertices_at(&self, lib: &Library, name: &str, lod: u8) -> Vec<Vertex> {
         let flight = self.gait == Gait::Fly;
         let phase = self.travel.progress * self.cycles * TAU;
         let air = self.arc;
@@ -262,7 +290,7 @@ impl Pose {
         let clock = self.clock;
         let turning = self.travel.turn;
         let mut vertices = lib
-            .pose(name, clock, |bone, at, vertices| {
+            .pose_at(name, clock, lod, |bone, at, vertices| {
                 let side = at.x.signum();
                 let mut tilt = |r: Quat| transform(vertices, at, Mat3::from_quat(r));
                 match bone {
@@ -282,7 +310,7 @@ impl Pose {
                         }
                     }
                     "head" => tilt(
-                        Quat::from_rotation_y(-0.25 * turning)
+                        Quat::from_rotation_y(self.glance - 0.25 * turning)
                             * Quat::from_rotation_x(-0.55 * self.pitch + 0.066 * beat - 0.09 * air),
                     ),
                     "ear" => tilt(Quat::from_rotation_x(air * 0.66 + 0.11 * beat)),
@@ -372,6 +400,16 @@ mod tests {
                         for v in pose.vertices(&lib, name) {
                             let local = Vec3::from(v.position) + pose.offset;
                             if local.y.abs() < 0.00001 {
+                                // The second pair also touches down for the
+                                // single instant between two fox pivot steps.
+                                if name == "fox"
+                                    && turn != 0.
+                                    && mid == 1.
+                                    && phase == mid
+                                    && local.x * local.z > 0.
+                                {
+                                    continue;
+                                }
                                 assert_eq!(local.x * local.z > 0., mid == 0.5);
                                 sole.push(rotate * (local - Vec3::Z * progress * tile));
                             }
@@ -455,34 +493,43 @@ mod tests {
         let lib = library();
         let scene = super::super::Scene::parse(include_bytes!("../../assets/scene.json")).unwrap();
         for (name, scale) in scene.planting.animal_scales {
-            let mut max_height = 0_f32;
-            for step in 0..=60 {
-                let progress = step as f32 / 60.;
-                let pose = Pose::new(
-                    &name,
-                    guide(&g),
-                    Travel { progress, turn: 0. },
-                    progress,
-                    scene.cell / scale,
-                );
-                let verts = pose.vertices(&lib, &name);
-                let low = verts
-                    .iter()
-                    .map(|v| v.position[1])
-                    .fold(f32::INFINITY, f32::min)
-                    + pose.offset.y;
-                max_height = max_height.max(low);
-                assert!(
-                    verts.iter().all(|v| Vec3::from(v.normal).is_normalized()
-                        && Vec3::from(v.position).is_finite())
-                );
-                assert!(low > -0.014, "{name} sank at {step}: {low}");
-                if pose.arc == 0. {
-                    assert!(low.abs() < 0.008, "{name} floated at {step}: {low}");
+            for lod in 0..4 {
+                let mut max_height = 0_f32;
+                for step in 0..=60 {
+                    let progress = step as f32 / 60.;
+                    let pose = Pose::new(
+                        &name,
+                        guide(&g),
+                        Travel { progress, turn: 0. },
+                        progress,
+                        scene.cell / scale,
+                    );
+                    let verts = pose.vertices_at(&lib, &name, lod);
+                    let low = verts
+                        .iter()
+                        .map(|v| v.position[1])
+                        .fold(f32::INFINITY, f32::min)
+                        + pose.offset.y;
+                    max_height = max_height.max(low);
+                    assert!(verts.iter().all(|v| Vec3::from(v.normal).is_normalized()
+                        && Vec3::from(v.position).is_finite()));
+                    assert!(
+                        low > -0.014,
+                        "{name} LOD {lod} sank at {step}: {low} {:?}",
+                        verts
+                            .iter()
+                            .min_by(|a, b| a.position[1].total_cmp(&b.position[1]))
+                    );
+                    if pose.arc == 0. {
+                        assert!(
+                            low.abs() < 0.008,
+                            "{name} LOD {lod} floated at {step}: {low}"
+                        );
+                    }
                 }
-            }
-            if !matches!(name.as_str(), "stag" | "fox") {
-                assert!(max_height > 0.05, "{name} did not jump");
+                if !matches!(name.as_str(), "stag" | "fox") {
+                    assert!(max_height > 0.05, "{name} did not jump");
+                }
             }
         }
     }

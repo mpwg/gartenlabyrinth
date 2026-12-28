@@ -586,7 +586,17 @@ fn the_guide_waits_for_the_visitor_to_clear_its_landing() {
     let side = if g.can_stand(g.x + 1., g.z) { 1. } else { -1. };
     assert!(g.can_stand(g.x + side, g.z));
     g.x += side;
-    for _ in 0..70 {
+    // The fox first pivots out of its greeting pose without advancing.
+    for _ in 0..18 {
+        g.step(1. / 60., 0., 0.);
+        let guide = &g.items[index];
+        if guide.travel().unwrap().turn == 0. {
+            break;
+        }
+        assert_eq!(guide.z, z);
+    }
+    assert_eq!(g.items[index].travel().unwrap().turn, 0.);
+    for _ in 0..69 {
         g.step(1. / 60., 0., 0.);
     }
     assert_eq!(g.items[index].z, z + 1.);
