@@ -113,7 +113,8 @@ impl Game {
     }
 
     pub fn target(&self) -> Option<(u32, String)> {
-        if self.won {
+        // The interactable parts are at or below eye level.
+        if self.won || self.pitch > self.config.view_angle_degrees.to_radians() {
             return None;
         }
         let mut best = None;

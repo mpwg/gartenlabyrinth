@@ -108,6 +108,14 @@ impl Frame {
     }
 }
 impl Scene {
+    pub fn check_models(&self, names: &[String]) -> Result<(), String> {
+        for id in self.animations.iter().chain(self.aura.keys()) {
+            if !names.contains(id) {
+                return Err(format!("scene.json: Modell {id} fehlt im Katalog"));
+            }
+        }
+        Ok(())
+    }
     pub fn parse(b: &[u8]) -> Result<Self, String> {
         let s: Self = serde_json::from_slice(b).map_err(|e| format!("scene.json: {e}"))?;
         if s.unit != "m"
@@ -496,4 +504,23 @@ fn finishing_a_garden_removes_the_locked_gate_and_opens_the_view() {
             .iter()
             .all(|v| v.position[1] > s.eye || v.position[0].abs() > s.cell * 0.18)
     );
+}
+
+#[test]
+fn unknown_animated_model_is_reported_at_load_time() {
+    let mut raw: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../assets/scene.json")).unwrap();
+    raw["animations"][0] = "missing_animal".into();
+    let scene = Scene::parse(&serde_json::to_vec(&raw).unwrap()).unwrap();
+    let lib = topiary::Library::load(|path| {
+        std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("assets")
+                .join(path),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .unwrap();
+    let problem = scene.check_models(&lib.names()).unwrap_err();
+    assert!(problem.contains("scene.json") && problem.contains("missing_animal"));
 }

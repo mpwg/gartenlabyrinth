@@ -350,7 +350,9 @@ impl Renderer {
         let q = scene.profiles[profile];
         let library = Library::load(read)?;
         let mut geometry = BTreeMap::new();
-        for name in library.names() {
+        let names = library.names();
+        scene.check_models(&names)?;
+        for name in names {
             let mesh = library
                 .mesh(&name, 0.)
                 .ok_or_else(|| format!("Modell fehlt: {name}"))?;
@@ -762,4 +764,72 @@ mod tests {
             previous = bytes;
         }
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+#[ignore = "uses the Metal device and waits for each submitted frame"]
+fn benchmark_moving_garden_and_transformation() -> Result<(), String> {
+    use crate::{controls::Layout, metrics::Metrics, session::Page};
+    use garden::{Config, Game, Store};
+    let read = |name: &str| {
+        std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("assets")
+                .join(name),
+        )
+        .map_err(|e| e.to_string())
+    };
+    let mut world: serde_json::Value = serde_json::from_slice(&read("world.json")?).unwrap();
+    // Force the first change after the warm-up and a second of exploration.
+    world["change_seconds"] = serde_json::json!([2.5, 2.5]);
+    let config = Config::parse(&serde_json::to_vec(&world).unwrap())?;
+    let layout = Layout::parse(&read("ui/layout.json")?)?;
+    let dir = std::env::temp_dir().join(format!("garten-frames-{}", std::process::id()));
+    let mut s = Session::new(layout, config, Store::new(dir.clone()));
+    let format = TextureFormat::Bgra8UnormSrgb;
+    let size = s.layout.design.map(|n| 2 * n as u32);
+    let ctx = Context::new(&instance(), None)?;
+    let mut r = Renderer::new(ctx, format, size, &read)?;
+    let out = r.ctx.view(size, format, 1, false);
+    s.duration = r.scene.swirl.duration;
+    s.game = Some(Game::new(&s.config, 3, 7)?);
+    s.page = Page::Play;
+    let mut metrics = Metrics::new();
+    for frame in 0..240 {
+        s.keys[0] = frame < 60;
+        s.turn_keys[1] = frame >= 60;
+        s.tick(1. / 60.);
+        r.render(&out, &s, None, false)?;
+        r.ctx
+            .device
+            .poll(PollType::wait_indefinitely())
+            .map_err(|e| e.to_string())?;
+        metrics.frame(true, s.surge > 0., None);
+    }
+    let report: serde_json::Value = serde_json::from_str(&metrics.report()).unwrap();
+    println!(
+        "Offscreen Metal {size:?}, CPU + GPU wait, play {}, surge {}",
+        report["play"], report["surge"]
+    );
+    assert_eq!(s.game.as_ref().unwrap().changes, 1);
+    for phase in ["play", "surge"] {
+        assert!(report[phase]["slowest_45_fps"].is_number());
+    }
+    for profile in [1, 2] {
+        let android = |name: &str| {
+            let bytes = read(name)?;
+            if name != "scene.json" {
+                return Ok(bytes);
+            }
+            let mut scene: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            scene["profiles"][0] = scene["profiles"][profile].clone();
+            serde_json::to_vec(&scene).map_err(|e| e.to_string())
+        };
+        r = Renderer::new(r.ctx, format, size, &android)?;
+        let overlay = r.render(&out, &s, None, true)?;
+        assert!(!overlay.hits.is_empty());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    Ok(())
 }

@@ -856,3 +856,15 @@ fn overlapping_cuts_and_moving_animals_cannot_block_new_exits() {
         }
     }
 }
+
+#[test]
+fn looking_into_the_sky_cannot_activate_a_pickup_below_the_view() {
+    let mut g = game(3, 1);
+    let saw = find(&g, "saw");
+    face(&mut g, saw.x, saw.z);
+    assert_eq!(g.target().unwrap().0, saw.id);
+    g.pitch = g.config.view_angle_degrees.to_radians() * 2.;
+    assert!(g.target().is_none());
+    g.interact(saw.id);
+    assert!(!g.saw);
+}
