@@ -30,7 +30,7 @@ pub struct Atlas {
 const GOLD: [f32; 4] = [1., 0.825, 0.5, 1.];
 const CREAM: [f32; 4] = [1., 0.981, 0.882, 1.];
 const INK: [f32; 4] = [0.04, 0.16, 0.13, 0.94];
-const PANEL: [f32; 4] = [0.039, 0.148, 0.117, 0.81];
+const PETROL: [f32; 4] = [0.016, 0.16, 0.19, 0.92];
 type Rect = [f32; 4];
 fn contains([x, y, w, h]: Rect, [u, v]: [f32; 2]) -> bool {
     (x..x + w).contains(&u) && (y..y + h).contains(&v)
@@ -113,13 +113,21 @@ struct Painter<'a> {
 }
 impl Painter<'_> {
     fn quad(&mut self, rect: Rect, uv: Rect, color: [f32; 4], radius: f32) {
+        self.oriented_quad(rect, uv, color, radius, glam::Vec2::X)
+    }
+    fn oriented_quad(
+        &mut self,
+        rect: Rect,
+        uv: Rect,
+        color: [f32; 4],
+        radius: f32,
+        axis: glam::Vec2,
+    ) {
         let [x, y, w, h] = rect;
         for (i, j) in [(0., 0.), (1., 0.), (1., 1.), (1., 1.), (0., 1.), (0., 0.)] {
+            let p = glam::Vec2::new(x, y) + axis * (i * w) + axis.perp() * (j * h);
             self.out.vertices.push(Mark {
-                xy: [
-                    2. * (x + i * w) / self.dims[0] - 1.,
-                    1. - 2. * (y + j * h) / self.dims[1],
-                ],
+                xy: [2. * p.x / self.dims[0] - 1., 1. - 2. * p.y / self.dims[1]],
                 uv: [uv[0] + uv[2] * i, uv[1] + uv[3] * j],
                 color,
                 box_data: [w, h, radius, 0.],
@@ -199,6 +207,79 @@ impl Painter<'_> {
     fn circle(&mut self, [x, y]: [f32; 2], r: f32, col: [f32; 4]) {
         self.panel([x - r, y - r, r * 2., r * 2.], col, r)
     }
+    fn hud_panel(&mut self, [x, y, w, h]: Rect, hovered: bool) {
+        let edge = [1., 0.83, 0.51, if hovered { 0.85 } else { 0.29 }];
+        let fill = if hovered {
+            [0.04, 0.3, 0.31, 0.96]
+        } else {
+            PETROL
+        };
+        self.panel([x, y, w, h], edge, h * 0.5);
+        self.panel([x + 1., y + 1., w - 2., h - 2.], fill, h * 0.5 - 1.);
+    }
+    fn objective_icon(&mut self, [x, y]: [f32; 2], has_key: bool) {
+        if has_key {
+            // Arched double gate with a central lock.
+            self.circle([x, y - 1.], 10.5, GOLD);
+            self.circle([x, y - 1.], 8.3, PETROL);
+            self.panel([x - 9., y - 1., 18., 11.], PETROL, 0.);
+            for dx in [-9.5_f32, -4.75, 0., 4.75, 9.5] {
+                let top = if dx.abs() > 5. { -1. } else { -9. };
+                self.panel([x + dx - 1., y + top, 2., 12. - top], GOLD, 1.);
+            }
+            self.panel([x - 10., y + 8., 20., 2.], GOLD, 1.);
+            self.panel([x - 10., y - 2., 20., 2.], GOLD, 1.);
+            self.circle([x, y + 3.5], 2.2, CREAM);
+        } else {
+            // Work in the key's own axes to keep the teeth square to the shaft.
+            let axis = glam::Vec2::new(-1., 1.).normalize();
+            let bow = glam::Vec2::new(x + 5.5, y - 5.5);
+            let mut stroke = |along: f32, across: f32, w: f32, h: f32| {
+                let p = bow + axis * along + axis.perp() * across;
+                self.oriented_quad([p.x, p.y, w, h], [0., 0., 1., 1.], GOLD, 0.9, axis);
+            };
+            stroke(5., -1.25, 17.5, 2.5);
+            stroke(19., -6., 2.5, 6.);
+            stroke(14.5, -4.5, 2.5, 4.5);
+            stroke(8., -2.6, 2., 5.2);
+            self.circle(bow.into(), 6.75, GOLD);
+            self.circle(bow.into(), 4.3, PETROL);
+            self.panel([x - 10., y - 7., 6., 1.5], CREAM, 0.75);
+            self.panel([x - 7.75, y - 10., 1.5, 7.5], CREAM, 0.75);
+        }
+    }
+    fn pause_button(&mut self, rect: Rect) {
+        let [x, y, w, h] = rect;
+        let hovered = self.mouse.is_some_and(|p| contains(rect, p));
+        self.out.hits.push((rect, Action::Back));
+        self.hud_panel(rect, hovered);
+        for offset in [0.38, 0.54] {
+            self.panel(
+                [x + w * offset, y + h * 0.34, w * 0.08, h * 0.32],
+                CREAM,
+                w * 0.04,
+            );
+        }
+    }
+    fn reticle(&mut self, [x, y]: [f32; 2], r: f32) {
+        for (tint, half) in [(INK, 1.55), (CREAM, 0.75)] {
+            for sign in [-1., 1.] {
+                let p = sign * r;
+                let length = r * 0.43 + half * 2.;
+                self.panel(
+                    [x + p - length * 0.5, y - half, length, half * 2.],
+                    tint,
+                    half,
+                );
+                self.panel(
+                    [x - half, y + p - length * 0.5, half * 2., length],
+                    tint,
+                    half,
+                );
+            }
+            self.circle([x, y], half + 0.65, tint);
+        }
+    }
     fn draw(&mut self, s: &Session, touch: bool) {
         use Action::*;
         use Page::*;
@@ -222,33 +303,45 @@ impl Painter<'_> {
             let Some(g) = s.game.as_ref() else { return };
             let m = l.hud_margin;
             let row = l.badge;
-            let mut pill = |left: f32, size: f32, text: &str, col: [f32; 4]| {
-                self.panel([left, m, size, row], PANEL, row * 0.42);
-                self.label(text, [left + size * 0.5, m + row * 0.5], n, false, col, 0.5)
-            };
-            pill(
-                m,
-                l.menu_width * 0.8,
+            let width = l.menu_width * 0.8;
+            let mid = m + l.pause_size * 0.5;
+            let y = mid - row * 0.5;
+            self.hud_panel([m, y, width, row], false);
+            self.objective_icon([m + row * 0.6, mid], g.key);
+            self.panel(
+                [m + row * 1.1, mid - 10., 1., 20.],
+                [1., 0.83, 0.51, 0.46],
+                0.5,
+            );
+            self.label(
                 if g.key {
                     "Schließe das Tor auf"
                 } else {
                     "Finde den Schlüssel"
                 },
+                [m + row * 1.4, mid],
+                n,
+                false,
                 CREAM,
+                0.,
             );
             if g.saw || g.fuel > 0 {
-                pill(
-                    m + l.menu_width * 0.8 + gap,
-                    l.menu_width * 0.6,
+                let left = m + width + gap;
+                let span = l.menu_width * 0.48;
+                self.hud_panel([left, y, span, row], false);
+                self.label(
                     &format!("{}  ·  {}", if g.saw { "Säge" } else { "Benzin" }, g.fuel),
+                    [left + span * 0.5, mid],
+                    n,
+                    false,
                     GOLD,
+                    0.5,
                 )
             }
             let pause = l.pause_size;
-            self.button([w - m - pause, m, pause, pause], "II", Back, false, n);
+            self.pause_button([w - m - pause, m, pause, pause]);
             let center = [0.5 * w, 0.5 * h];
-            self.circle(center, l.reticle, INK);
-            self.circle(center, l.reticle * 0.74, CREAM);
+            self.reticle(center, l.reticle);
             if let Some([hx, hz]) = g.hint() {
                 let angle = (hx - g.x).atan2(g.z - hz) - g.yaw;
                 self.circle(
@@ -635,6 +728,34 @@ mod tests {
         s.slots[0].last_visit = "vor 18 Tagen".into();
         let after = a.paint(&s, s.layout.design, None, true).vertices;
         assert!(before.len() != after.len() || before.iter().zip(after).any(|(x, y)| x.uv != y.uv));
+    }
+    #[test]
+    fn new_objective_changes_the_icon_and_keeps_the_full_pause_hit_area() {
+        let (atlas, mut s) = loaded();
+        s.page = Page::Play;
+        s.game = Some(garden::Game::new(&s.config, 0, 7).unwrap());
+        let icons = [false, true].map(|has_key| {
+            s.game.as_mut().unwrap().key = has_key;
+            let l = &s.layout;
+            let [w, h] = l.design;
+            let m = l.hud_margin;
+            let side = l.pause_size;
+            let overlay = atlas.paint(&s, l.design, None, true);
+            for inset in [1., side * 0.5, side - 1.] {
+                assert_eq!(overlay.hit([w - m - inset, m + inset]), Some(Action::Back));
+            }
+            assert_eq!(overlay.hit([w * 0.5, h * 0.5]), None);
+            overlay
+                .vertices
+                .iter()
+                .filter(|v| {
+                    let [x, y] = v.xy;
+                    (x + 1.) * w * 0.5 < m + l.badge && (1. - y) * h * 0.5 < m + side
+                })
+                .map(|v| v.xy)
+                .collect::<Vec<_>>()
+        });
+        assert_ne!(icons[0], icons[1]);
     }
     #[test]
     fn every_size_and_menu_is_reachable_by_touch() {
