@@ -1,0 +1,8 @@
+Gartenlabyrinth
+
+garden.png ist die eigens für Gartenlabyrinth mit OpenAI ImageGen entworfene
+Titelillustration. Sie zeigt die Begegnung mit dem Fuchs am Rosenbogen.
+
+Die Schriften werden unverändert mit ihren jeweiligen Lizenztexten ausgeliefert.
+DM Serif Display Regular – https://github.com/google/fonts/tree/main/ofl/dmserifdisplay
+Lato Bold – https://github.com/google/fonts/tree/main/ofl/lato
