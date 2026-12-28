@@ -25,6 +25,14 @@ Ein Profil besteht aus `sides` Segmenten pro Ring und einer Folge `rings`. Die f
 
 `paint` wählt einen sRGB-Farbverlauf. Die sechsstelligen Hexwerte wandern von der ersten Spitze bis zur letzten, gleichmäßig über die Ringnummern verteilt. Die Farbe einer Gruppe gilt für alle Teile ohne eigene Farbangabe. `glow` am Profil steuert die Selbstleuchtkraft zwischen null und eins.
 
+## Tieroberflächen und Entfernung
+
+`surface` legt die Oberfläche einer Gruppe oder eines Profils fest. Ein Kind kann das Material wechseln, etwa von `fur` am Kopf zu `eye` und `iris` am Auge. Die Koordinaten für Fellstrich und Federzeichnung werden in der Ruhepose berechnet und bewegen sich mit dem Gelenk.
+
+Mit `groom` an einem Profil lassen sich einzelne Deckhaare hinzufügen. `count` begrenzt ihre Anzahl auf höchstens 4096 pro Profil. `length` und `width` sind Länge und Ansatzbreite in Metern nach der Skalierung. Die lokale Kämmrichtung `direction` wird auf die Oberfläche projiziert. Beim Material `tail` folgt sie zusätzlich dem Bogen der Ringmitten.
+
+Ein Modell mit `surface` am Wurzelknoten erhält vier Geometriestufen von 0 für die Nähe bis 3 für die Ferne. Die Bibliothek reduziert Ringzahl, Segmente und Haardichte. `through` gibt am Profil die letzte sichtbare Stufe an. Für eine bestimmte Stufe liefern `Library::mesh_at` und `Library::pose_at` zusammenpassende Indizes und bewegte Vertices. `Library::mesh` und `Library::pose` verwenden Stufe 0.
+
 ## Transformation und Bewegung
 
 `size`, `turn` und `at` sind dreidimensionale Vektoren in der Reihenfolge X, Y, Z. Der Knoten skaliert zuerst, dreht dann lokal mit Eulerwinkeln in Grad und verschiebt zuletzt. Die Drehmatrix ist Y × X × Z.

@@ -8,7 +8,10 @@ use std::collections::BTreeMap;
 
 mod pose;
 mod profile;
+mod surface;
 use pose::{Frame, Joint, Motion, Repeat, Seed};
+use surface::Groom;
+pub use surface::{Finish, Surface};
 #[cfg(test)]
 mod tests;
 
@@ -21,6 +24,8 @@ pub struct Vertex {
     /// sRGB in the range [0,1].
     pub color: [f32; 3],
     pub glow: f32,
+    /// Binding-space grain stays attached to the skin during joint motion.
+    pub surface: Surface,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -30,7 +35,7 @@ pub struct Mesh {
 }
 
 #[derive(Debug)]
-pub struct Library(BTreeMap<String, Model>);
+pub struct Library(BTreeMap<String, Vec<Model>>);
 
 #[derive(Debug, Default)]
 struct Model {
@@ -68,6 +73,9 @@ struct Node {
     repeat: Option<Repeat>,
     motion: Option<Motion>,
     bone: Option<String>,
+    surface: Option<Finish>,
+    groom: Option<Groom>,
+    through: Option<u8>,
     #[serde(default)]
     glow: f32,
 }
@@ -144,17 +152,28 @@ impl Library {
         };
         let mut models = BTreeMap::new();
         for (name, (path, nodes)) in definitions {
-            let mut model = Model::default();
-            let frame = Frame {
-                base: Mat4::IDENTITY,
-                paint: None,
-                brightness: 1.,
-                depth: 0,
+            let levels = if nodes.iter().any(|n| n.surface.is_some()) {
+                4
+            } else {
+                1
             };
-            workshop
-                .build(&nodes, frame, &mut Seed(index.seed), &mut model)
-                .map_err(|e| format!("{path}: {name}: {e}"))?;
-            models.insert(name, model);
+            let mut variants = Vec::new();
+            for lod in 0..levels {
+                let mut model = Model::default();
+                let frame = Frame {
+                    base: Mat4::IDENTITY,
+                    paint: None,
+                    brightness: 1.,
+                    depth: 0,
+                    lod,
+                    finish: Finish::Plain,
+                };
+                workshop
+                    .build(&nodes, frame, &mut Seed(index.seed), &mut model)
+                    .map_err(|e| format!("{path}: {name}: {e}"))?;
+                variants.push(model);
+            }
+            models.insert(name, variants);
         }
         Ok(Self(models))
     }
@@ -162,10 +181,14 @@ impl Library {
         self.0.keys().cloned().collect()
     }
     pub fn mesh(&self, name: &str, time: f32) -> Option<Mesh> {
-        let model = self.0.get(name)?;
+        self.mesh_at(name, time, 0)
+    }
+
+    pub fn mesh_at(&self, name: &str, time: f32, lod: u8) -> Option<Mesh> {
+        let model = self.0.get(name)?.get(lod as usize)?;
         Some(Mesh {
             indices: model.mesh.indices.clone(),
-            vertices: self.pose(name, time, |_, _, _| {})?,
+            vertices: self.pose_at(name, time, lod, |_, _, _| {})?,
         })
     }
 
@@ -175,9 +198,20 @@ impl Library {
         &self,
         name: &str,
         time: f32,
+        bend: impl FnMut(&str, Vec3, &mut [Vertex]),
+    ) -> Option<Vec<Vertex>> {
+        self.pose_at(name, time, 0, bend)
+    }
+
+    /// Each resolution owns a matching set of vertex ranges for the same joints.
+    pub fn pose_at(
+        &self,
+        name: &str,
+        time: f32,
+        lod: u8,
         mut bend: impl FnMut(&str, Vec3, &mut [Vertex]),
     ) -> Option<Vec<Vertex>> {
-        let model = self.0.get(name)?;
+        let model = self.0.get(name)?.get(lod as usize)?;
         let mut vertices = model.mesh.vertices.clone();
         for joint in &model.joints {
             joint.pose(&mut vertices, time, &mut bend);
@@ -207,6 +241,13 @@ impl Workshop {
             {
                 let start = model.mesh.vertices.len();
                 if let Some(profile) = self.profiles.get(item) {
+                    if node.through.is_some_and(|limit| limit > 3) {
+                        return Err(format!("{item}: invalid detail level"));
+                    }
+                    if node.through.is_some_and(|limit| child.lod > limit) {
+                        continue;
+                    }
+                    let first = model.mesh.indices.len();
                     let key = child
                         .paint
                         .ok_or_else(|| format!("{item}: missing paint"))?;
@@ -217,7 +258,15 @@ impl Workshop {
                     profile
                         .append(&mut model.mesh, child, colors, node.glow)
                         .map_err(|e| format!("{item}: {e}"))?;
+                    if let Some(groom) = &node.groom {
+                        groom
+                            .grow(&mut model.mesh, child, first, profile)
+                            .map_err(|e| format!("{item}: {e}"))?;
+                    }
                 } else {
+                    if node.groom.is_some() || node.through.is_some() {
+                        return Err(format!("{item}: expected a single profile"));
+                    }
                     let (path, children) = self
                         .parts
                         .get(item)

@@ -104,7 +104,7 @@ pub(super) struct Seed(pub u64);
 
 impl Seed {
     // SplitMix64 for repeatable model scatter, independent of the simulation.
-    fn signed(&mut self) -> f32 {
+    pub(super) fn signed(&mut self) -> f32 {
         self.0 = self.0.wrapping_add(0x9E3779B97F4A7C15);
         let mut x = self.0;
         x = (x ^ (x >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
@@ -113,7 +113,7 @@ impl Seed {
         bits as f32 / (1 << 23) as f32 - 1.
     }
 
-    fn vector(&mut self) -> Vec3 {
+    pub(super) fn vector(&mut self) -> Vec3 {
         Vec3::new(self.signed(), self.signed(), self.signed())
     }
 }
@@ -124,6 +124,8 @@ pub(super) struct Frame<'a> {
     pub paint: Option<&'a str>,
     pub brightness: f32,
     pub depth: u32,
+    pub lod: u8,
+    pub finish: super::Finish,
 }
 
 impl<'a> Frame<'a> {
@@ -143,6 +145,7 @@ impl<'a> Frame<'a> {
             let mut frame = Self {
                 depth: self.depth + 1,
                 paint: node.paint.as_deref().or(self.paint),
+                finish: node.surface.unwrap_or(self.finish),
                 ..self
             };
             let mut s = size;
