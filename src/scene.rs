@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use bytemuck::{Pod, Zeroable};
 use garden::Game;
+mod bloom;
 pub mod brook;
 mod butterflies;
+mod detail;
+mod enchantment;
 mod gait;
+pub(crate) use detail::Detail;
 pub mod planting;
 use glam::{
     Vec3,
@@ -83,10 +87,15 @@ pub struct Camera {
     pub dirt: [f32; 4],
     pub blade: [f32; 4],
     pub lamps: [[f32; 4]; 6],
+    pub quality: [f32; 4],
+    pub wave: [f32; 4],
+    pub wakes: [[f32; 4]; 4],
 }
 #[derive(Default)]
 pub struct Frame {
     pub camera: Camera,
+    pub detail: Detail,
+    pub levels: BTreeMap<String, Vec<(u8, f32)>>,
     pub groups: BTreeMap<String, Vec<Instance>>,
     pub(crate) poses: BTreeMap<String, Vec<gait::Pose>>,
 }
@@ -131,6 +140,7 @@ impl Scene {
             .chain(self.lights.keys())
             .chain(self.planting.animal_scales.keys())
             .map(String::as_str)
+            .chain(enchantment::MODELS.iter().copied())
             .chain([
                 "briar",
                 "lacecap",
@@ -204,8 +214,25 @@ impl Scene {
         }
         Ok(s)
     }
+    #[cfg(test)]
     pub fn frame(&self, g: &Game, aspect: f32, profile: usize, stride: f32, surge: f32) -> Frame {
-        let mut f = Frame::default();
+        let mut detail = Detail::default();
+        detail.begin(g.seed, 800, profile, 0.);
+        self.compose(g, aspect, profile, stride, surge, detail)
+    }
+    pub fn compose(
+        &self,
+        g: &Game,
+        aspect: f32,
+        profile: usize,
+        stride: f32,
+        surge: f32,
+        detail: Detail,
+    ) -> Frame {
+        let mut f = Frame {
+            detail,
+            ..Default::default()
+        };
         let q = self.profiles[profile];
         let center = Vec3::new(g.x * self.cell, 0., g.z * self.cell);
         let [lift, sway] = self.walking;
@@ -244,8 +271,20 @@ impl Scene {
             sky,
             haze,
             dirt: Vec3::from(self.dirt).extend(self.cell).to_array(),
-            lamps: Default::default(),
+            quality: [
+                f.detail.height * 0.5 / (0.5 * self.fov.to_radians()).tan(),
+                f.detail.pressure,
+                -100.,
+                -100.,
+            ],
+            wave: [
+                g.bloom.origin[0] * self.cell,
+                g.bloom.origin[1] * self.cell,
+                0.,
+                0.,
+            ],
             blade: Vec3::from(self.blade).extend(self.clipping).to_array(),
+            ..Default::default()
         };
         let open = |x, z| matches!(g.tile(x, z), Tile::Path | Tile::Cut);
         let radius = q.range;
@@ -419,6 +458,7 @@ impl Scene {
         } else {
             None
         };
+        let mut closest = 8_f32.powi(2);
         for i in &g.items {
             let [x, z] = i.position();
             let location = Vec3::new(x * self.cell, 0., z * self.cell);
@@ -444,6 +484,14 @@ impl Scene {
                 _ => self.planting.animal_scales.get(name).copied().unwrap_or(1.),
             };
             if let Some(travel) = i.travel() {
+                let distance = location.distance_squared(eye);
+                if distance < closest {
+                    closest = distance;
+                    f.camera.quality[2] = location.x;
+                    f.camera.quality[3] = location.z;
+                }
+                let level = f.animal_detail(i.id, name, location);
+                f.levels.entry(name.into()).or_default().push(level);
                 let pose = gait::Pose::new(name, i, travel, g.elapsed, self.cell / size);
                 pose.place(&mut f, name, location, size, b);
                 continue;
@@ -507,7 +555,14 @@ impl Scene {
                 )
             }
         }
+        if stride > 0. && stride.sin().abs() < 0.17 {
+            f.touch_water(center);
+        }
+        f.wakes();
+        bloom::bloom(&mut f, g, self, surge);
+        self.brook.fords(&mut f, g, self.cell);
         self.furnish_verges(&mut f, g, profile);
+        enchantment::enchant(&mut f, g, self, profile, surge);
         butterflies::flutter(&mut f, g, self, profile);
         self.illuminate(&mut f, eye);
         f

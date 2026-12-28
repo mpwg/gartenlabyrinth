@@ -100,6 +100,7 @@ mod tests {
             normal: normal.into(),
             color: [1.; 3],
             glow: 0.,
+            surface: Default::default(),
         }
     }
 

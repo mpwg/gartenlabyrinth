@@ -9,8 +9,10 @@ use std::{collections::BTreeMap, mem::size_of, sync::Arc};
 use topiary::Library;
 use wgpu::{util::DeviceExt, *};
 use winit::window::Window;
+mod fauna;
 mod occlusion;
 mod pipeline;
+mod reflection;
 mod textures;
 use pipeline::*;
 const DEPTH: TextureFormat = TextureFormat::Depth24Plus;
@@ -38,11 +40,37 @@ impl Context {
             ..Default::default()
         }))
         .map_err(|e| e.to_string())?;
-        let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+        let mut desc = DeviceDescriptor {
             required_limits: Limits::downlevel_defaults().using_resolution(adapter.limits()),
             ..Default::default()
-        }))
-        .map_err(|e| e.to_string())?;
+        };
+        let ray_query = cfg!(target_os = "macos")
+            && std::env::var_os("GARTEN_NO_RT").is_none()
+            && adapter
+                .features()
+                .contains(Features::EXPERIMENTAL_RAY_QUERY);
+        let rt_device = if ray_query {
+            desc.required_features |= Features::EXPERIMENTAL_RAY_QUERY;
+            desc.required_limits = desc
+                .required_limits
+                .using_acceleration_structure_values(adapter.limits());
+            // SAFETY: opt in only for the checked native path. Only our packaged
+            // water shader issues opaque, bounded queries on validated BLAS data.
+            desc.experimental_features = unsafe { ExperimentalFeatures::enabled() };
+            pollster::block_on(adapter.request_device(&desc))
+                .map_err(|e| eprintln!("Raytracing nicht verfügbar: {e}"))
+                .ok()
+        } else {
+            None
+        };
+        let (device, queue) = match rt_device {
+            Some(pair) => pair,
+            None => pollster::block_on(adapter.request_device(&DeviceDescriptor {
+                required_limits: Limits::downlevel_defaults().using_resolution(adapter.limits()),
+                ..Default::default()
+            }))
+            .map_err(|e| e.to_string())?,
+        };
         Ok(Self {
             device,
             queue,
@@ -125,16 +153,20 @@ fn points(vertices: &[topiary::Vertex], name: &str, access: &[f32]) -> Vec<Point
                 match name {
                     s if s.starts_with("hedge") => 2.,
                     "rabbit" | "fox" | "squirrel" | "stag" | "bird" | "frog" => 8.,
-                    "pebble" | "mossrock" => 9.,
+                    "pebble" | "mossrock" | "sky_island" => 9.,
                     "tree" | "oak" | "willow" | "mill" | "rose_arch" | "weak" | "cut"
+                    | "heartwood" | "heartwood_bough" | "heartwood_face" | "heartwood_lids"
                     | "fountain" => 12.,
                     "giant_cap" | "mushroom" | "garden_lamp" | "honeycaps" => 13.,
-                    "briar" | "lacecap" | "petals" | "daisies" => 14.,
+                    "briar" | "lacecap" | "petals" | "daisies" | "sky_bloom" | "dragon_bud"
+                    | "dragon_bracts" => 14.,
                     "laurel" => 15.,
                     "chime" | "wisteria" => 17.,
                     "windpetal" => 18.,
                     "sungrass" | "grass" | "flowers0" | "flowers1" | "flowers2" | "flowers3" => 19.,
                     "star_cottage" | "bell_cottage" => 20.,
+                    "petal_dragon" | "dragon_glider" => 22.,
+                    "sky_water" | "sky_drop" => 23.,
                     _ => 0.,
                 },
             ],
@@ -219,7 +251,8 @@ impl Compositor {
     fn new(ctx: &Context, format: TextureFormat, read: &Reader) -> Result<Self, String> {
         let d = &ctx.device;
         let source = String::from_utf8(read("shaders/ui.wgsl")?).map_err(|e| e.to_string())?;
-        let pipeline = ui_pipeline(d, format, source);
+        validate("ui.wgsl", &source, false)?;
+        let pipeline = checked(d, || ui_pipeline(d, format, source))?;
         let atlas = Atlas::bake(
             read("ui/DMSerifDisplay-Regular.ttf")?,
             read("ui/Lato-Bold.ttf")?,
@@ -339,6 +372,7 @@ impl Pass {
 struct Renderer {
     ctx: Context,
     profile: usize,
+    detail: crate::scene::Detail,
     scene: Scene,
     library: Library,
     geometry: BTreeMap<String, Geometry>,
@@ -347,6 +381,7 @@ struct Renderer {
     casts: Pass,
     sky: Pass,
     garden: Pass,
+    reflections: Option<reflection::Reflections>,
     light_fx: Pass,
     targets: Targets,
     instances: Stream,
@@ -355,6 +390,15 @@ struct Renderer {
 }
 impl Renderer {
     fn new(
+        ctx: Context,
+        output: TextureFormat,
+        size: [u32; 2],
+        read: &Reader,
+    ) -> Result<Self, String> {
+        let device = ctx.device.clone();
+        checked(&device, || Self::initialize(ctx, output, size, read))?
+    }
+    fn initialize(
         ctx: Context,
         output: TextureFormat,
         size: [u32; 2],
@@ -381,11 +425,14 @@ impl Renderer {
         let names = library.names();
         scene.check_models(&names)?;
         for name in names {
+            if scene.planting.animal_scales.contains_key(&name) {
+                fauna::load(d, &library, &name, &mut geometry)?;
+                continue;
+            }
             let mesh = library
                 .mesh(&name, 0.)
                 .ok_or_else(|| format!("Modell fehlt: {name}"))?;
-            let animated = scene.animations.contains(&name)
-                || scene.planting.animal_scales.contains_key(&name);
+            let animated = scene.animations.contains(&name);
             let access = occlusion::accessibility(&mesh);
             let mut model = Geometry::new(
                 d,
@@ -405,6 +452,8 @@ impl Renderer {
                 Geometry::new(d, &verts, &indices, false),
             );
         }
+        let (pool, indices) = ford_mesh();
+        geometry.insert("ford".into(), Geometry::new(d, &pool, &indices, false));
         let (water, triangles) = water_mesh(&scene);
         geometry.insert("brook".into(), Geometry::new(d, &water, &triangles, false));
         let path = scene.path.map(|position| Point {
@@ -433,8 +482,13 @@ impl Renderer {
             mag_filter: FilterMode::Linear,
             ..Default::default()
         });
-        let source = String::from_utf8(read("shaders/garden.wgsl")?).map_err(|e| e.to_string())?;
-        let [cast, cloud, lit, effects] = scene_pipelines(d, q.samples, source);
+        let mut source =
+            String::from_utf8(read("shaders/garden.wgsl")?).map_err(|e| e.to_string())?;
+        source
+            .push_str(&String::from_utf8(read("shaders/fauna.wgsl")?).map_err(|e| e.to_string())?);
+        validate("garden.wgsl + fauna.wgsl", &source, false)?;
+        let [cast, cloud, lit, effects] =
+            checked(d, || scene_pipelines(d, q.samples, source.clone()))?;
         let single = |pipeline| Pass {
             group: bindings(d, &pipeline, &[camera.as_entire_binding()]),
             pipeline,
@@ -470,26 +524,48 @@ impl Renderer {
         };
         let light_fx = single(effects);
         let sky = single(cloud);
+        let materials = [
+            camera.as_entire_binding(),
+            BindingResource::TextureView(&maps[2]),
+            BindingResource::TextureView(&maps[3]),
+            BindingResource::Sampler(&fabric),
+            BindingResource::TextureView(&shadow),
+            BindingResource::Sampler(&sampler),
+            BindingResource::TextureView(&maps[0]),
+            BindingResource::TextureView(&maps[1]),
+        ];
         let garden = Pass {
-            group: bindings(
-                d,
-                &lit,
-                &[
-                    camera.as_entire_binding(),
-                    BindingResource::TextureView(&maps[2]),
-                    BindingResource::TextureView(&maps[3]),
-                    BindingResource::Sampler(&fabric),
-                    BindingResource::TextureView(&shadow),
-                    BindingResource::Sampler(&sampler),
-                    BindingResource::TextureView(&maps[0]),
-                    BindingResource::TextureView(&maps[1]),
-                ],
-            ),
+            group: bindings(d, &lit, &materials),
             pipeline: lit,
         };
+        let mut reflections = None;
+        if d.features().contains(Features::EXPERIMENTAL_RAY_QUERY) && q.samples > 1 {
+            let build_water = || -> Result<_, String> {
+                let ray = String::from_utf8(read("shaders/reflection.wgsl")?)
+                    .map_err(|e| e.to_string())?;
+                let src = ray_source(&source, &ray);
+                validate("reflection.wgsl", &src, true)?;
+                let rt = checked(d, || water_pipeline(d, q.samples, src))?;
+                checked(d, || {
+                    reflection::Reflections::new(&ctx, &library, &scene, &materials, rt)
+                })
+            };
+            match build_water() {
+                Ok(rt) => reflections = Some(rt),
+                Err(reason) => eprintln!("Wasserspiegelung ohne Raytracing: {reason}"),
+            }
+        }
+        #[cfg(test)]
+        if std::env::var_os("GARTEN_REQUIRE_RT").is_some() && q.samples > 1 {
+            assert!(
+                reflections.is_some(),
+                "Metal-Raytracing wird für diesen Test benötigt"
+            );
+        }
         Ok(Self {
             ctx,
             profile,
+            detail: Default::default(),
             scene,
             library,
             geometry,
@@ -499,6 +575,7 @@ impl Renderer {
             light_fx,
             sky,
             garden,
+            reflections,
             targets,
             instances: Stream::default(),
             actors: Stream::default(),
@@ -512,26 +589,38 @@ impl Renderer {
         let mut records: Vec<Placement> = Vec::new();
         let mut batches = Vec::new();
         let mut moving = Vec::new();
-        let pose = (frame.camera.eye[3] * 60.).round() as u32;
+        let pose = frame.camera.eye[3].to_bits();
+        let use_rt = self
+            .reflections
+            .as_mut()
+            .is_some_and(|rt| rt.prepare(ctx, encoder, &frame, &self.library));
+        self.detail = frame.detail;
         for (name, group) in frame.groups {
+            if let Some(poses) = frame.poses.get(&name) {
+                // Both passes share the exact same mesh and per-animal stride.
+                assert_eq!(poses.len(), group.len());
+                for ((pose, instance), &(level, pixels)) in
+                    poses.iter().zip(group).zip(&frame.levels[&name])
+                {
+                    let start = records.len() as u32;
+                    let base = Some(moving.len() as i32);
+                    let key = fauna::key(&name, level);
+                    let verts = pose.vertices_at(&self.library, &name, level);
+                    fauna::append(
+                        &mut moving,
+                        &verts,
+                        &self.geometry[&key].accessibility,
+                        pixels,
+                    );
+                    records.push(instance);
+                    batches.push((key, start..start + 1, base));
+                }
+                continue;
+            }
             let model = self
                 .geometry
                 .get_mut(&name)
                 .ok_or_else(|| format!("Modell fehlt: {name}"))?;
-            if let Some(poses) = frame.poses.get(&name) {
-                // Both passes use the same individually posed vertices. Index
-                // buffers and the baked ambient occlusion are shared by species.
-                assert_eq!(poses.len(), group.len());
-                for (pose, instance) in poses.iter().zip(group) {
-                    let start = records.len() as u32;
-                    let base = Some(moving.len() as i32);
-                    let verts = pose.vertices(&self.library, &name);
-                    moving.extend(points(&verts, &name, &model.accessibility));
-                    records.push(instance);
-                    batches.push((name.clone(), start..start + 1, base));
-                }
-                continue;
-            }
             if model.pose.is_some_and(|p| p != pose) {
                 let mesh = self.library.mesh(&name, frame.camera.eye[3]).unwrap();
                 ctx.queue.write_buffer(
@@ -596,12 +685,28 @@ impl Renderer {
                 if matches!(name.as_str(), "contact" | "spangle" | "wisp") {
                     continue;
                 }
-                if shadow && matches!(name.as_str(), "path" | "pebble" | "spore" | "brook") {
+                if use_rt && matches!(name.as_str(), "brook" | "ford") {
+                    continue;
+                }
+                if shadow
+                    && matches!(
+                        name.as_str(),
+                        "path" | "pebble" | "spore" | "brook" | "ford"
+                    )
+                {
                     continue;
                 }
                 draw(&mut pass, name, range.clone(), *base);
             }
             if !shadow {
+                if use_rt {
+                    self.reflections.as_ref().unwrap().pass.set(&mut pass);
+                    for (name, range, base) in &batches {
+                        if matches!(name.as_str(), "brook" | "ford") {
+                            draw(&mut pass, name, range.clone(), *base);
+                        }
+                    }
+                }
                 self.sky.set(&mut pass);
                 pass.draw(0..3, 0..1);
                 self.light_fx.set(&mut pass);
@@ -624,13 +729,15 @@ impl Renderer {
         let mut encoder = self.ctx.device.create_command_encoder(&Default::default());
         let size = self.targets.size;
         let [w, h, _] = s.layout.view(size);
-        if let Some(g) = s.game.as_ref() {
-            let frame = self.scene.frame(
+        if let Some((g, stride, surge)) = s.render_game() {
+            self.detail.begin(g.seed, size[1], self.profile, 0.);
+            let frame = self.scene.compose(
                 g,
                 w / h,
                 self.profile,
-                s.stride,
-                s.surge / self.scene.swirl.duration,
+                stride,
+                surge / self.scene.swirl.duration,
+                std::mem::take(&mut self.detail),
             );
             self.world(&mut encoder, frame)?;
         }
@@ -813,6 +920,9 @@ impl Renderer {
             }
             for _ in 0..(setting("GARTEN_STEPS") as u32).min(600) {
                 game.step(1. / 60., 1., 0.);
+            }
+            if let Some(item) = game.items.iter_mut().find(|i| i.travel().is_some()) {
+                item.yaw += setting("GARTEN_SIDE").to_radians();
             }
             game.yaw += setting("GARTEN_TURN").to_radians();
             game.pitch += setting("GARTEN_TILT").to_radians();
@@ -1135,4 +1245,46 @@ fn water_mesh(s: &Scene) -> (Vec<Point>, Vec<u32>) {
         }
     }
     (vertices, indices)
+}
+
+fn ford_mesh() -> (Vec<Point>, Vec<u32>) {
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    const SLICES: u32 = 72;
+    const RINGS: u32 = 12;
+    for ring in 0..=RINGS {
+        let v = ring as f32 / RINGS as f32;
+        for i in 0..SLICES {
+            let u = i as f32 / SLICES as f32;
+            let a = u * std::f32::consts::TAU;
+            let radius = v * (1. + 0.056 * (a * 5.).sin() + 0.037 * (a * 9.).cos());
+            vertices.push(Point {
+                position: [
+                    radius * 0.94 * a.cos(),
+                    0.018 - 0.023 * v.powi(9),
+                    radius * 1.16 * a.sin(),
+                ],
+                normal: [0., 1., 0.],
+                color: [1.; 3],
+                glow: 0.,
+                surface: [u, v, 16.],
+            });
+            if ring < RINGS {
+                let b = ring * SLICES + i;
+                let n = ring * SLICES + (i + 1) % SLICES;
+                if ring > 0 {
+                    indices.extend([b, n, b + SLICES]);
+                }
+                indices.extend([n, n + SLICES, b + SLICES]);
+            }
+        }
+    }
+    (vertices, indices)
+}
+
+fn ray_source(garden: &str, ray: &str) -> String {
+    format!(
+        "{ray}\n{}",
+        garden.replace("fn mirror_sample(", "fn fallback_sample(")
+    )
 }

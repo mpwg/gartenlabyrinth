@@ -2,7 +2,7 @@
 struct Camera {
  vp:mat4x4f, inv:mat4x4f, light:mat4x4f,
  eye:vec4f, sun:vec4f, sky:vec4f, haze:vec4f, dirt:vec4f, blade:vec4f,
- lamps:array<vec4f,6>,
+ lamps:array<vec4f,6>, quality:vec4f, wave:vec4f, wakes:array<vec4f,4>,
 }
 @group(0) @binding(0) var<uniform> c: Camera;
 @group(0) @binding(1) var botany: texture_2d<f32>;
@@ -46,6 +46,15 @@ fn vertex(v:In)->Out {
     if(o.kind==19u){stem=max(v.p.y,0.)*v.origin.w*0.19;}
     o.p.x+=stem*(gust+0.24*flutter);
     o.p.z+=stem*(0.39*flutter+0.41*cos(phase+t*1.19));
+    // Keep roots in place. The same deformation runs in the shadow pass.
+    if(o.p.y<1.6){
+        let near=o.p.xz-c.eye.xz;
+        let guide=o.p.xz-c.quality.zw;
+        let weight=saturate(stem*13.)*(1.-smoothstep(0.35,1.55,o.p.y));
+        let press=near*(1.-smoothstep(0.02,0.84,dot(near,near)))*0.43
+                +guide*(1.-smoothstep(0.01,0.53,dot(guide,guide)))*0.35;
+        o.p+=vec3f(press.x,-dot(press,press)*2.,press.y)*weight;
+    }
     o.n=normalize(o.n+vec3f(0.,stem*gust*o.n.x,0.));
  }else if(o.kind==18u) {
     let roll=t*4.3+v.turn.x*2.3+v.origin.x;
@@ -141,6 +150,18 @@ fn closest_bank(local:vec2f,mask:u32)->f32{
  if((mask&8u)!=0u){border=min(border,0.5-local.y);}
  return border;
 }
+// Replaced by a hardware ray query in the optional Metal water pipeline.
+fn mirror_sample(p:vec3f,d:vec3f,sky:vec3f,range:f32)->vec3f{
+    var glow=vec3f(0.);
+    for(var i=0u;i<6u;i++){
+        let delta=c.lamps[i].xyz-p;
+        let dist=max(0.001,length(delta));
+        let glint=pow(saturate(dot(delta/dist,d)),86.);
+        glow+=glint*c.lamps[i].w/(1.+dist);
+    }
+    return sky+glow*vec3f(1.,0.67,0.29);
+}
+
 @fragment fn paint(o:Out,@builtin(front_facing) front:bool)->@location(0) vec4f{
  let ray=o.p-c.eye.xyz;
  let r=max(0.001,length(ray));
@@ -188,20 +209,35 @@ fn closest_bank(local:vec2f,mask:u32)->f32{
     gloss=39.;
  }else if(kind==16u){
     let flow=o.p.xz+vec2f(0.06,0.12)*c.eye.w;
-    let ripple=vec2f(noise(flow*24.),noise((o.p.zx-flow*0.45)*18.))-0.5;
-    n=normalize(vec3f(ripple.x,1.3,ripple.y));
+    let ripple=vec2f(noise(flow*13.),noise((o.p.zx-flow*0.45)*18.))-0.5;
+    var slope=ripple*0.059;
+    var ring=0.;
+    for(var k=0u;k<4u;k++){
+        let wake=c.wakes[k];
+        let drift=o.p.xz-wake.xy;
+        let radius=length(drift);
+        let phase=radius-wake.z*0.69;
+        let envelope=wake.w*exp(-phase*phase*92.)*(1.-smoothstep(0.16,1.08,wake.z));
+        slope+=drift/max(radius,0.001)*sin(phase*72.)*envelope*0.077;
+        ring+=envelope*pow(max(0.,cos(phase*72.)),4.);
+    }
+    n=normalize(vec3f(slope.x,1.,slope.y));
     let reflection=reflect(-view,n);
-    let fresnel=0.25+0.65*pow(1.-saturate(dot(n,view)),3.);
-    let grove=noise(reflection.xz*4.2+o.p.xz*2.);
-    let mirror=mix(vec3f(0.18,0.43,0.35),c.sky.rgb,smoothstep(0.27,0.55,grove));
-    let bed=textureSampleGrad(gravel,fabric,path_uv+ripple*0.022,gx,gy).rgb;
-    let lens=pow(1.-abs(noise(flow*19.+ripple*0.81)-0.5),12.);
-    base=mix(bed*vec3f(0.56,0.84,0.94),mirror,fresnel);
-    base+=vec3f(0.12,0.23,0.24)*lens;
-    occ=1.-0.5*smoothstep(0.64,1.,abs(o.uv.y));
-    gloss=132.;spec=1.6;
-    let sparkle=smoothstep(0.66,0.74,grove)*lens;
-    base+=vec3f(1.,0.89,0.68)*sparkle*1.35;
+    let fresnel=0.46+0.50*pow(1.-saturate(dot(n,view)),2.);
+    let grove=noise(reflection.xz*4.2+o.p.xz*0.37);
+    let clear=mix(vec3f(0.11,0.29,0.23),c.sky.rgb*vec3f(0.8,0.94,0.86),smoothstep(0.24,0.72,grove));
+    let range=min(11.-c.quality.y*4.,max(0.,13.-r));
+    let mirror=mirror_sample(o.p,reflection,clear,range);
+    let bed=textureSampleGrad(gravel,fabric,path_uv+slope*0.41,gx,gy).rgb;
+    let lens=pow(1.-abs(noise(flow*10.+ripple*0.25)-0.5),12.);
+    let bank=smoothstep(0.73,1.,abs(o.uv.y));
+    let floor=mix(bed*vec3f(0.36,0.69,0.73),bed*vec3f(0.88,0.82,0.74),bank);
+    base=mix(floor,mirror,fresnel*(1.-bank*0.78));
+    base+=vec3f(0.032,0.046,0.027)*lens+vec3f(0.46,0.33,0.13)*ring;
+    occ=1.-0.16*bank;
+    gloss=176.;spec=1.28;
+    let sparkle=smoothstep(0.65,0.76,grove)*pow(lens,3.);
+    base+=vec3f(1.,0.89,0.68)*sparkle*0.12;
  }else if(kind==2u){
     let tex=textureSampleGrad(boxwood,fabric,wall_uv,wx,wy);
     base=tex.rgb*o.tint.z+tex.rgb*vec3f(0.52,0.58,0.62);
@@ -268,6 +304,26 @@ fn closest_bank(local:vec2f,mask:u32)->f32{
     }else if(kind==12u){
         let timber=noise(st*vec2f(48.,6.)+4.*noise(st*2.));
         base*=0.84+timber*0.32;
+        if(base.r>base.g && emission<0.1 && r<8.){
+            let fibre=st*vec2f(33.,3.8)+3.6*noise(st*3.);
+            let furrow=1.-smoothstep(0.,0.105,abs(noise(fibre)-0.47));
+            base*=1.-0.19*furrow*(1.-smoothstep(4.,8.,r));
+        }
+    }else if(kind==22u){
+        if(base.g>base.r*1.18 && base.b>base.r*1.12 && base.g>0.25 && emission<0.1){
+            // Offset the crescent at each row of tiny enamel scales.
+            let shell=vec2f(o.local.x+0.74*o.local.z,o.local.y)*vec2f(47.,66.);
+            let cell=fract(shell+vec2f(0.5*floor(shell.y),0.))-0.5;
+            let arc=cell.y-0.42+cell.x*cell.x*1.36;
+            let lace=1.-smoothstep(0.01,0.16,abs(arc));
+            base*=1.+(0.14*cell.y-0.14*lace)*(1.-smoothstep(2.6,5.3,r));
+            base+=vec3f(0.017,0.10,0.13)*pow(1.-abs(dot(n,view)),2.);
+            gloss=53.;spec=0.36;
+        }
+    }else if(kind==23u){
+        let pearl=noise(o.p.xz*32.+(o.p.y+c.eye.w*1.7)*6.);
+        base=mix(base,c.sky.rgb+0.15,0.29+0.3*pearl);
+        gloss=96.;spec=0.88;
     }else if(kind==13u){
         let radial=length(o.local.xz);
         let silk=noise(vec2f(radial*56.,o.local.y*18.));
@@ -330,6 +386,15 @@ fn closest_bank(local:vec2f,mask:u32)->f32{
     let cool=vec3f(0.74,0.99,1.19)*lit+vec3f(0.003,0.023,0.063);
     lit=mix(cool,lit+vec3f(0.1,0.062,0.013),sunlit_tip);
  }
+ if(kind>=32u && kind<=47u){
+    lit=animal_light(kind,o.uv,o.tint.rgb,n,view,sun,sunlight,abs(dx)+abs(dy));
+ }
+ if(c.wave.w>0.){
+    let delta=length(o.p.xz-c.wave.xy)+o.p.y*0.6-c.wave.z;
+    let pulse=exp(-0.88*delta*delta)*c.wave.w;
+    let veins=noise(o.p.xz*3.1+o.p.y*0.76);
+    lit+=vec3f(1.,0.58,0.13)*pulse*(0.1+0.88*pow(1.-abs(veins-0.5),16.));
+ }
  // The glass and gills shed warm light onto adjacent surfaces.
  var lamp_light=0.;
  for(var i=0u;i<6u;i++){
@@ -349,16 +414,17 @@ fn closest_bank(local:vec2f,mask:u32)->f32{
  lit+=warmth*(beam*0.15+emission*emission*0.11);
  // Forward scattering is strongest in sunlit gaps between the hedges.
  if(textureDimensions(shadow_map).x>1024u && r>1.){
-    let gap=ray/10.;
+    let taps=10-i32(5.*c.quality.y);
+    let gap=ray/f32(taps);
     var p=c.eye.xyz+gap*(0.5+0.26*(hash(o.clip.xy)-0.5));
     var shaft=0.;
-    for(var i=0;i<10;i++){
+    for(var i=0;i<taps;i++){
         let lp=c.light*vec4f(p,1.);
         let uv=lp.xy*vec2f(0.5,-0.5)+0.5;
         shaft+=textureSampleCompareLevel(shadow_map,shadows,uv,lp.z);
         p+=gap;
     }
-    lit+=warmth*(0.011+0.023*beam)*shaft*smoothstep(0.6,7.,r);
+    lit+=warmth*(0.011+0.023*beam)*shaft*(10./f32(taps))*smoothstep(0.6,7.,r);
  }
 
  let mist=smoothstep(0.07,1.,r/c.sun.w);

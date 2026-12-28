@@ -14,6 +14,47 @@ pub struct Brook {
 }
 
 impl Brook {
+    /// A shallow basin on a walkable tile catches reflections of guides
+    /// approaching down the centre. Do not retain it if the link closes.
+    pub(super) fn fords(&self, f: &mut Frame, g: &Game, cell: f32) {
+        let [sx, sz] = g.start();
+        let start = (sx as i32, sz as i32 - 1);
+        let eye = Vec3::from_slice(&f.camera.eye);
+        let mut pools = Vec::new();
+        for path in f.groups.get("path").into_iter().flatten() {
+            let p = Vec3::from(path.point);
+            let x = (p.x / cell).round() as i32;
+            let z = (p.z / cell).round() as i32;
+            if p.distance(eye) > 16. || g.tile(x, z) != Tile::Path {
+                continue;
+            }
+            let entrance = (x, z) == start;
+            if !entrance
+                && (self.bank(g, x, z).is_none()
+                    || sample((x as u32 * 419 + z as u32) ^ g.seed as u32) > 0.16)
+            {
+                continue;
+            }
+            let at = if entrance {
+                p + Vec3::new(0.055, 0., 1.26)
+            } else {
+                p
+            };
+            pools.push((at, entrance, g.biome(x, z)));
+        }
+        for (p, entrance, b) in pools {
+            let size = if entrance { 0.72 } else { 0.78 };
+            f.put("ford", p, size, 0., 1., b);
+            for k in 0..11 {
+                let t = TAU * (k as f32 / 11. + 0.03);
+                let pt = p + Vec3::new(0.96 * t.cos(), 0., 1.16 * t.sin()) * size;
+                if t.cos().abs() > 0.69 {
+                    f.put("pebble", pt, 0.27 + 0.12 * t.cos(), t, 1., b);
+                }
+            }
+        }
+    }
+
     pub fn valid(&self, cell: f32) -> bool {
         self.surface > 0.
             && self.half_width > 0.
