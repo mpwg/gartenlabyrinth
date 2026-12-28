@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use super::{Game, Tile, config::LANDMARKS};
+
+const HEDGE_ID: u32 = 1 << 31;
+
+impl Tile {
+    pub(super) fn walkable(self) -> bool {
+        matches!(self, Tile::Path | Tile::Cut)
+    }
+}
+
+impl Game {
+    pub fn step(&mut self, dt: f32, forward: f32, right: f32) -> Option<String> {
+        if self.won || !dt.is_finite() || dt <= 0. {
+            return None;
+        }
+        let dt = dt.min(0.1);
+        self.elapsed += dt;
+        self.hint_time = (self.hint_time - dt).max(0.);
+        let (sin, cos) = self.yaw.sin_cos();
+        let stride = self.config.speed * dt / forward.hypot(right).max(1.);
+        let dx = stride * (forward * sin + right * cos);
+        let dz = stride * (-forward * cos + right * sin);
+        if dx != 0. && self.can_stand(self.x + dx, self.z) {
+            self.x += dx;
+        }
+        if dz != 0. && self.can_stand(self.x, self.z + dz) {
+            self.z += dz;
+        }
+        self.next_change -= dt;
+        if self.next_change <= 0. {
+            self.transform();
+            return Some("Die Hecken wachsen. Die Wege ändern sich!".into());
+        }
+        None
+    }
+
+    pub(super) fn can_stand(&self, x: f32, z: f32) -> bool {
+        let r = self.config.radius;
+        for px in [x - r, x + r] {
+            for pz in [z - r, z + r] {
+                if !self.tile(px.round() as i32, pz.round() as i32).walkable() {
+                    return false;
+                }
+            }
+        }
+        !self.items.iter().any(|i| {
+            let dx = (x - i.x).abs();
+            let dz = (z - i.z).abs();
+            if i.kind == "gate" {
+                dx < 0.5 + r && dz < r + self.config.obstacle_radius
+            } else {
+                dx < 1.
+                    && dz < 1.
+                    && LANDMARKS.contains(&i.kind.as_str())
+                    && dx.hypot(dz) < self.config.obstacle_radius + r
+            }
+        })
+    }
+
+    fn score(&self, x: f32, z: f32) -> Option<f32> {
+        let (dx, dz) = (x - self.x, z - self.z);
+        let d = dx.hypot(dz);
+        if d > self.config.reach {
+            return None;
+        }
+        if d < self.config.radius {
+            return Some(self.config.reach + 1.);
+        }
+        let (sin, cos) = self.yaw.sin_cos();
+        let facing = (dx * sin - dz * cos) / d;
+        if facing < self.config.view_angle_degrees.to_radians().cos() {
+            return None;
+        }
+        let samples = (d / self.config.radius).ceil() as usize;
+        for i in 1..samples {
+            let t = i as f32 / samples as f32;
+            let (px, pz) = (self.x + dx * t, self.z + dz * t);
+            if px.round() == x && pz.round() == z {
+                break;
+            }
+            if !self.tile(px.round() as i32, pz.round() as i32).walkable()
+                || self.items.iter().any(|item| {
+                    LANDMARKS.contains(&item.kind.as_str())
+                        && (item.x - px).hypot(item.z - pz) < self.config.obstacle_radius
+                })
+            {
+                return None;
+            }
+        }
+        Some(d + 1. - facing)
+    }
+
+    pub fn target(&self) -> Option<(u32, String)> {
+        if self.won {
+            return None;
+        }
+        let mut best = None;
+        let mut check = |x, z, id, label| {
+            if let Some(score) = self.score(x, z)
+                && best.is_none_or(|(s, _, _)| score < s)
+            {
+                best = Some((score, id, label));
+            }
+        };
+        for i in &self.items {
+            let label = match i.kind.as_str() {
+                "key" => "Schlüssel nehmen",
+                "saw" => "Säge nehmen",
+                "fuel" => "Kanister nehmen",
+                "mushroom" => "Pilz essen",
+                "bell" => "Glocke läuten",
+                "gate" if self.key => "Tor öffnen",
+                "gate" => "Tor untersuchen",
+                _ => continue,
+            };
+            check(i.x, i.z, i.id, label);
+        }
+        let r = self.config.reach.ceil() as i32;
+        let (cx, cz) = (self.x.round() as i32, self.z.round() as i32);
+        for z in cz - r..=cz + r {
+            for x in cx - r..=cx + r {
+                if self.tile(x, z) == Tile::Weak {
+                    let id = HEDGE_ID + (z as u32 * self.width as u32 + x as u32);
+                    check(
+                        x as f32,
+                        z as f32,
+                        id,
+                        if self.saw && self.fuel > 0 {
+                            "Hecke durchsägen"
+                        } else {
+                            "Hecke untersuchen"
+                        },
+                    );
+                }
+            }
+        }
+        best.map(|(_, id, label): (f32, u32, &str)| (id, label.into()))
+    }
+
+    pub fn interact(&mut self, id: u32) -> String {
+        if self.target().is_none_or(|(target, _)| target != id) {
+            return "Außer Reichweite".into();
+        }
+        if id >= HEDGE_ID {
+            if !self.saw {
+                return "Für diese dünne Hecke brauchst du eine Säge.".into();
+            }
+            if self.fuel == 0 {
+                return "Tank leer. Halte nach einem Kanister Ausschau.".into();
+            }
+            self.fuel -= 1;
+            self.tiles[(id - HEDGE_ID) as usize] = Tile::Cut;
+            return "Der Durchgang bleibt offen.".into();
+        }
+        let pos = self.items.iter().position(|i| i.id == id).unwrap();
+        let text = match self.items[pos].kind.as_str() {
+            "gate" if self.key => {
+                self.won = true;
+                return "Das Tor ist offen!".into();
+            }
+            "gate" => return self.clue(),
+            "bell" => {
+                self.hint_time = self.config.hint_seconds;
+                return "Der Klang weist zum Tor.".into();
+            }
+            "key" => {
+                self.key = true;
+                "Schlüssel gefunden! Jetzt zum Tor."
+            }
+            "saw" => {
+                self.saw = true;
+                self.fuel += 1;
+                "Säge gefunden. Suche eine dünne Hecke."
+            }
+            "fuel" => {
+                self.fuel += 1;
+                "Benzin für einen weiteren Schnitt."
+            }
+            "mushroom" => {
+                self.transform();
+                "Der Pilz verwandelt den Garten!"
+            }
+            _ => unreachable!(),
+        };
+        self.items.remove(pos);
+        text.into()
+    }
+
+    pub fn clue(&self) -> String {
+        let place = match self.hiding_place.as_str() {
+            "mill" => "der Mühle",
+            "willow" => "der Weide",
+            "fountain" => "dem Brunnen",
+            "oak" => "der Eiche",
+            "statue" => "der Statue",
+            _ => unreachable!(),
+        };
+        format!("Verschlossen. Suche bei {place} nach dem Schlüssel.")
+    }
+
+    /// The gate's position in world space while the bell is sounding.
+    pub fn hint(&self) -> Option<[f32; 2]> {
+        (self.hint_time > 0.).then(|| [self.items[0].x, self.items[0].z])
+    }
+}
