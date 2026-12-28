@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+use super::*;
+
+struct Program<'a> {
+    module: &'a ShaderModule,
+    vertex: &'a str,
+    fragment: Option<&'a str>,
+    buffers: &'a [Option<VertexBufferLayout<'a>>],
+    output: TextureFormat,
+    samples: u32,
+    depth: Option<bool>,
+}
+impl Program<'_> {
+    fn build(self, d: &Device) -> RenderPipeline {
+        let targets = [Some(ColorTargetState {
+            format: self.output,
+            blend: self.depth.is_none().then_some(BlendState::ALPHA_BLENDING),
+            write_mask: ColorWrites::ALL,
+        })];
+        let vertex = VertexState {
+            module: self.module,
+            entry_point: Some(self.vertex),
+            compilation_options: Default::default(),
+            buffers: self.buffers,
+        };
+        let fragment = self.fragment.map(|name| FragmentState {
+            module: self.module,
+            entry_point: Some(name),
+            compilation_options: Default::default(),
+            targets: &targets,
+        });
+        d.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some(self.vertex),
+            layout: None,
+            vertex,
+            fragment,
+            primitive: PrimitiveState::default(),
+            depth_stencil: self.depth.map(|write| DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(write),
+                depth_compare: Some(CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: MultisampleState {
+                count: self.samples,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        })
+    }
+}
+fn shader(d: &Device, code: String) -> ShaderModule {
+    d.create_shader_module(ShaderModuleDescriptor {
+        label: None,
+        source: ShaderSource::Wgsl(code.into()),
+    })
+}
+pub(super) fn ui_pipeline(d: &Device, output: TextureFormat, source: String) -> RenderPipeline {
+    let source = if matches!(
+        output,
+        TextureFormat::Bgra8UnormSrgb | TextureFormat::Rgba8UnormSrgb
+    ) {
+        source
+    } else {
+        source.replace("vec3f(2.2)", "vec3f(1.)")
+    };
+    let layout = VertexBufferLayout {
+        array_stride: size_of::<Mark>() as u64,
+        step_mode: VertexStepMode::Vertex,
+        attributes: &vertex_attr_array![0=>Float32x2,1=>Float32x2,2=>Float32x4,3=>Float32x4],
+    };
+    Program {
+        module: &shader(d, source),
+        vertex: "vert",
+        fragment: Some("color"),
+        buffers: &[Some(layout)],
+        output,
+        samples: 1,
+        depth: None,
+    }
+    .build(d)
+}
+pub(super) fn scene_pipelines(d: &Device, samples: u32, source: String) -> [RenderPipeline; 3] {
+    let module = &shader(d, source);
+    let buffers = &[
+        Some(VertexBufferLayout {
+            array_stride: size_of::<Point>() as u64,
+            step_mode: VertexStepMode::Vertex,
+            attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4],
+        }),
+        Some(VertexBufferLayout {
+            array_stride: size_of::<Placement>() as u64,
+            step_mode: VertexStepMode::Instance,
+            attributes: &vertex_attr_array![3=>Float32x4,4=>Float32x4],
+        }),
+    ];
+    let lit = Program {
+        module,
+        vertex: "model",
+        fragment: Some("paint"),
+        buffers,
+        output: COLOR,
+        samples,
+        depth: Some(true),
+    };
+    [
+        Program {
+            vertex: "shadow_vertex",
+            fragment: None,
+            samples: 1,
+            ..lit
+        }
+        .build(d),
+        Program {
+            vertex: "sky_vertex",
+            fragment: Some("clouds"),
+            buffers: &[],
+            depth: Some(false),
+            ..lit
+        }
+        .build(d),
+        lit.build(d),
+    ]
+}
+#[test]
+fn validate_shaders_without_graphics_device() {
+    use naga::valid::*;
+    for source in [
+        include_str!("../../assets/shaders/garden.wgsl"),
+        include_str!("../../assets/shaders/ui.wgsl"),
+    ] {
+        let module = naga::front::wgsl::parse_str(source)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+        Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+    }
+}

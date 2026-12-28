@@ -1,0 +1,751 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+use crate::{
+    scene::{Camera, Frame, Instance as Placement, Quality, Scene},
+    session::Session,
+    ui::{Atlas, Mark, Overlay},
+};
+use bytemuck::{Pod, Zeroable};
+use std::{collections::BTreeMap, mem::size_of, sync::Arc};
+use topiary::Library;
+use wgpu::{util::DeviceExt, *};
+use winit::window::Window;
+mod pipeline;
+use pipeline::*;
+const DEPTH: TextureFormat = TextureFormat::Depth24Plus;
+const COLOR: TextureFormat = TextureFormat::Rgba8Unorm;
+type Reader<'a> = dyn Fn(&str) -> Result<Vec<u8>, String> + 'a;
+
+fn instance() -> Instance {
+    let mut d = InstanceDescriptor::new_without_display_handle();
+    d.backends = if cfg!(target_os = "android") {
+        Backends::VULKAN
+    } else {
+        Backends::METAL
+    };
+    Instance::new(d)
+}
+struct Context {
+    device: Device,
+    queue: Queue,
+    adapter: Adapter,
+}
+impl Context {
+    fn new(i: &Instance, surface: Option<&Surface>) -> Result<Self, String> {
+        let adapter = pollster::block_on(i.request_adapter(&RequestAdapterOptions {
+            compatible_surface: surface,
+            ..Default::default()
+        }))
+        .map_err(|e| e.to_string())?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+            required_limits: Limits::downlevel_defaults().using_resolution(adapter.limits()),
+            ..Default::default()
+        }))
+        .map_err(|e| e.to_string())?;
+        Ok(Self {
+            device,
+            queue,
+            adapter,
+        })
+    }
+    fn texture(
+        &self,
+        size: [u32; 2],
+        format: TextureFormat,
+        samples: u32,
+        usage: TextureUsages,
+        data: Option<&[u8]>,
+    ) -> Texture {
+        let desc = TextureDescriptor {
+            label: None,
+            size: Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: samples,
+            dimension: TextureDimension::D2,
+            format,
+            usage,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        };
+        if let Some(bytes) = data {
+            self.device.create_texture_with_data(
+                &self.queue,
+                &desc,
+                util::TextureDataOrder::LayerMajor,
+                bytes,
+            )
+        } else {
+            self.device.create_texture(&desc)
+        }
+    }
+    fn view(
+        &self,
+        size: [u32; 2],
+        format: TextureFormat,
+        samples: u32,
+        sampled: bool,
+    ) -> TextureView {
+        let usage = TextureUsages::RENDER_ATTACHMENT
+            | if sampled {
+                TextureUsages::TEXTURE_BINDING
+            } else {
+                TextureUsages::empty()
+            };
+        self.texture(size, format, samples, usage, None)
+            .create_view(&Default::default())
+    }
+}
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct Point {
+    position: [f32; 3],
+    normal: [f32; 3],
+    color: [f32; 3],
+    glow: f32,
+}
+fn points(mesh: &topiary::Mesh) -> Vec<Point> {
+    mesh.vertices
+        .iter()
+        .map(|v| Point {
+            position: v.position,
+            normal: v.normal,
+            color: v.color,
+            glow: v.glow,
+        })
+        .collect()
+}
+struct Geometry {
+    vertices: Buffer,
+    indices: Buffer,
+    count: u32,
+    pose: Option<u32>,
+}
+impl Geometry {
+    fn new(d: &Device, verts: &[Point], indices: &[u32], animated: bool) -> Self {
+        let make = |contents, usage| {
+            d.create_buffer_init(&util::BufferInitDescriptor {
+                label: None,
+                contents,
+                usage,
+            })
+        };
+        Self {
+            vertices: make(
+                bytemuck::cast_slice(verts),
+                BufferUsages::VERTEX | BufferUsages::COPY_DST,
+            ),
+            indices: make(bytemuck::cast_slice(indices), BufferUsages::INDEX),
+            count: indices.len() as u32,
+            pose: animated.then_some(0),
+        }
+    }
+}
+#[derive(Default)]
+struct Stream(Option<Buffer>);
+impl Stream {
+    fn upload<T: Pod>(&mut self, ctx: &Context, data: &[T]) -> &Buffer {
+        let bytes = bytemuck::cast_slice(data);
+        if self
+            .0
+            .as_ref()
+            .is_none_or(|b| b.size() < bytes.len() as u64)
+        {
+            self.0 = Some(ctx.device.create_buffer(&BufferDescriptor {
+                label: None,
+                size: bytes.len().next_power_of_two() as u64,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        let b = self.0.as_ref().unwrap();
+        ctx.queue.write_buffer(b, 0, bytes);
+        b
+    }
+}
+struct Compositor {
+    pipeline: RenderPipeline,
+    atlas: Atlas,
+    font: TextureView,
+    sampler: Sampler,
+    menu: BindGroup,
+    ratio: f32,
+    stream: Stream,
+}
+fn bindings(d: &Device, p: &RenderPipeline, resources: &[BindingResource]) -> BindGroup {
+    let entries: Vec<_> = resources
+        .iter()
+        .enumerate()
+        .map(|(i, r)| BindGroupEntry {
+            binding: i as u32,
+            resource: r.clone(),
+        })
+        .collect();
+    d.create_bind_group(&BindGroupDescriptor {
+        label: None,
+        layout: &p.get_bind_group_layout(0),
+        entries: &entries,
+    })
+}
+impl Compositor {
+    fn new(ctx: &Context, format: TextureFormat, read: &Reader) -> Result<Self, String> {
+        let d = &ctx.device;
+        let source = String::from_utf8(read("shaders/ui.wgsl")?).map_err(|e| e.to_string())?;
+        let pipeline = ui_pipeline(d, format, source);
+        let atlas = Atlas::bake(
+            read("ui/DMSerifDisplay-Regular.ttf")?,
+            read("ui/Lato-Bold.ttf")?,
+        )?;
+        let font = ctx
+            .texture(
+                [atlas.side; 2],
+                TextureFormat::R8Unorm,
+                1,
+                TextureUsages::TEXTURE_BINDING,
+                Some(&atlas.pixels),
+            )
+            .create_view(&Default::default());
+        let sampler = d.create_sampler(&SamplerDescriptor {
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            ..Default::default()
+        });
+        let mut png = png::Decoder::new(std::io::Cursor::new(read("ui/garden.png")?))
+            .read_info()
+            .map_err(|e| e.to_string())?;
+        let mut pixels = vec![0; png.output_buffer_size().ok_or("Titelbild zu groß")?];
+        let info = png.next_frame(&mut pixels).map_err(|e| e.to_string())?;
+        let rgba = match info.color_type {
+            png::ColorType::Rgb => pixels
+                .chunks_exact(3)
+                .flat_map(|p| [p[0], p[1], p[2], 255])
+                .collect(),
+            png::ColorType::Rgba => pixels,
+            _ => return Err("ui/garden.png: RGB oder RGBA erforderlich".into()),
+        };
+        let cover = ctx
+            .texture(
+                [info.width, info.height],
+                COLOR,
+                1,
+                TextureUsages::TEXTURE_BINDING,
+                Some(&rgba),
+            )
+            .create_view(&Default::default());
+        let menu = bindings(
+            d,
+            &pipeline,
+            &[
+                BindingResource::TextureView(&cover),
+                BindingResource::TextureView(&font),
+                BindingResource::Sampler(&sampler),
+            ],
+        );
+        Ok(Self {
+            pipeline,
+            atlas,
+            font,
+            sampler,
+            menu,
+            ratio: info.width as f32 / info.height as f32,
+            stream: Stream::default(),
+        })
+    }
+    fn background(&self, res: [u32; 2], play: bool) -> [Mark; 6] {
+        let [w, h] = res.map(|n| n as f32);
+        let ratio = if play { 1. } else { self.ratio * h / w };
+        [[0., 0.], [1., 0.], [1., 1.], [1., 1.], [0., 1.], [0., 0.]].map(|[u, v]| Mark {
+            xy: [2. * u - 1., 1. - 2. * v],
+            uv: [
+                (u - 0.5) / ratio.max(1.) + 0.5,
+                (v - 0.5) * ratio.min(1.) + 0.5,
+            ],
+            color: [1.; 4],
+            box_data: [w, h, if play { -3. } else { -2. }, 0.],
+        })
+    }
+}
+struct Targets {
+    size: [u32; 2],
+    depth: TextureView,
+    msaa: Option<TextureView>,
+    frame: TextureView,
+    group: BindGroup,
+}
+impl Targets {
+    fn new(ctx: &Context, ui: &Compositor, size: [u32; 2], q: Quality) -> Self {
+        let res = size.map(|n| (n as f32 * q.scale).round().max(1.) as u32);
+        let depth = ctx.view(res, DEPTH, q.samples, false);
+        let msaa = (q.samples > 1).then(|| ctx.view(res, COLOR, q.samples, false));
+        let frame = ctx.view(res, COLOR, 1, true);
+        let group = bindings(
+            &ctx.device,
+            &ui.pipeline,
+            &[
+                BindingResource::TextureView(&frame),
+                BindingResource::TextureView(&ui.font),
+                BindingResource::Sampler(&ui.sampler),
+            ],
+        );
+        Self {
+            size,
+            depth,
+            msaa,
+            frame,
+            group,
+        }
+    }
+}
+struct Pass {
+    pipeline: RenderPipeline,
+    group: BindGroup,
+}
+impl Pass {
+    fn set(&self, pass: &mut RenderPass) {
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.group, &[]);
+    }
+}
+struct Renderer {
+    ctx: Context,
+    profile: usize,
+    scene: Scene,
+    library: Library,
+    geometry: BTreeMap<String, Geometry>,
+    camera: Buffer,
+    shadow: TextureView,
+    casts: Pass,
+    sky: Pass,
+    garden: Pass,
+    targets: Targets,
+    instances: Stream,
+    ui: Compositor,
+}
+impl Renderer {
+    fn new(
+        ctx: Context,
+        output: TextureFormat,
+        size: [u32; 2],
+        read: &Reader,
+    ) -> Result<Self, String> {
+        let d = &ctx.device;
+        let scene = Scene::parse(&read("scene.json")?)?;
+        let profile = if !cfg!(target_os = "android") {
+            0
+        } else if ctx
+            .adapter
+            .get_info()
+            .name
+            .to_lowercase()
+            .contains("adreno")
+        {
+            2
+        } else {
+            1
+        };
+        let q = scene.profiles[profile];
+        let library = Library::load(read)?;
+        let mut geometry = BTreeMap::new();
+        for name in library.names() {
+            let mesh = library
+                .mesh(&name, 0.)
+                .ok_or_else(|| format!("Modell fehlt: {name}"))?;
+            let model = Geometry::new(
+                d,
+                &points(&mesh),
+                &mesh.indices,
+                scene.animations.contains(&name),
+            );
+            geometry.insert(name, model);
+        }
+        let path = scene.path.map(|position| Point {
+            position,
+            normal: glam::Vec3::Y.to_array(),
+            color: [1.; 3],
+            glow: -1.,
+        });
+        geometry.insert(
+            "path".into(),
+            Geometry::new(d, &path, &[0, 1, 2, 2, 3, 0], false),
+        );
+        let ui = Compositor::new(&ctx, output, read)?;
+        let targets = Targets::new(&ctx, &ui, size, q);
+        let camera = d.create_buffer(&BufferDescriptor {
+            label: Some("Kamera"),
+            size: size_of::<Camera>() as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let shadow = ctx.view([q.shadow; 2], DEPTH, 1, true);
+        let sampler = d.create_sampler(&SamplerDescriptor {
+            compare: Some(CompareFunction::LessEqual),
+            min_filter: FilterMode::Linear,
+            mag_filter: FilterMode::Linear,
+            ..Default::default()
+        });
+        let source = String::from_utf8(read("shaders/garden.wgsl")?).map_err(|e| e.to_string())?;
+        let [cast, cloud, lit] = scene_pipelines(d, q.samples, source);
+        let single = |pipeline| Pass {
+            group: bindings(d, &pipeline, &[camera.as_entire_binding()]),
+            pipeline,
+        };
+        let casts = single(cast);
+        let sky = single(cloud);
+        let garden = Pass {
+            group: bindings(
+                d,
+                &lit,
+                &[
+                    camera.as_entire_binding(),
+                    BindingResource::TextureView(&shadow),
+                    BindingResource::Sampler(&sampler),
+                ],
+            ),
+            pipeline: lit,
+        };
+        Ok(Self {
+            ctx,
+            profile,
+            scene,
+            library,
+            geometry,
+            camera,
+            shadow,
+            casts,
+            sky,
+            garden,
+            targets,
+            instances: Stream::default(),
+            ui,
+        })
+    }
+    fn world(&mut self, encoder: &mut CommandEncoder, frame: Frame) -> Result<(), String> {
+        let ctx = &self.ctx;
+        ctx.queue
+            .write_buffer(&self.camera, 0, bytemuck::bytes_of(&frame.camera));
+        let mut records: Vec<Placement> = Vec::new();
+        let mut batches = Vec::new();
+        let pose = (frame.camera.eye[3] * 24.) as u32;
+        for (name, group) in frame.groups {
+            let model = self
+                .geometry
+                .get_mut(&name)
+                .ok_or_else(|| format!("Modell fehlt: {name}"))?;
+            if model.pose.is_some_and(|p| p != pose) {
+                let mesh = self.library.mesh(&name, frame.camera.eye[3]).unwrap();
+                ctx.queue
+                    .write_buffer(&model.vertices, 0, bytemuck::cast_slice(&points(&mesh)));
+                model.pose = Some(pose);
+            }
+            let start = records.len() as u32;
+            records.extend(group);
+            batches.push((name, start..records.len() as u32));
+        }
+        let instance_data = self.instances.upload(ctx, &records);
+        let t = &self.targets;
+        for shadow in [true, false] {
+            let color = attachment(
+                t.msaa.as_ref().unwrap_or(&t.frame),
+                t.msaa.as_ref().map(|_| &t.frame),
+            );
+            let colors = [Some(color)];
+            let depth = RenderPassDepthStencilAttachment {
+                view: if shadow { &self.shadow } else { &t.depth },
+                depth_ops: Some(Operations {
+                    load: LoadOp::Clear(1.),
+                    store: if shadow {
+                        StoreOp::Store
+                    } else {
+                        StoreOp::Discard
+                    },
+                }),
+                stencil_ops: None,
+            };
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some(if shadow { "Schatten" } else { "Garten" }),
+                color_attachments: if shadow { &[] } else { &colors },
+                depth_stencil_attachment: Some(depth),
+                ..Default::default()
+            });
+            if shadow {
+                self.casts.set(&mut pass)
+            } else {
+                self.garden.set(&mut pass)
+            }
+            pass.set_vertex_buffer(1, instance_data.slice(..));
+            for (name, range) in &batches {
+                if shadow && matches!(name.as_str(), "path" | "pebble" | "spore") {
+                    continue;
+                }
+                let g = &self.geometry[name];
+                pass.set_vertex_buffer(0, g.vertices.slice(..));
+                pass.set_index_buffer(g.indices.slice(..), IndexFormat::Uint32);
+                pass.draw_indexed(0..g.count, 0, range.clone());
+            }
+            if !shadow {
+                self.sky.set(&mut pass);
+                pass.draw(0..3, 0..1);
+            }
+        }
+        Ok(())
+    }
+    fn render(
+        &mut self,
+        out: &TextureView,
+        s: &Session,
+        mouse: Option<[f32; 2]>,
+        touch: bool,
+    ) -> Result<Overlay, String> {
+        let mut encoder = self.ctx.device.create_command_encoder(&Default::default());
+        let size = self.targets.size;
+        let [w, h, _] = s.layout.view(size);
+        if let Some(g) = s.game.as_ref() {
+            let frame = self.scene.frame(
+                g,
+                w / h,
+                self.profile,
+                s.stride,
+                s.surge / self.scene.swirl.duration,
+            );
+            self.world(&mut encoder, frame)?;
+        }
+        let mut overlay = self.ui.atlas.paint(s, [w, h], mouse, touch);
+        let play = s.game.is_some();
+        overlay
+            .vertices
+            .splice(0..0, self.ui.background(size, play));
+        {
+            let verts = self.ui.stream.upload(&self.ctx, &overlay.vertices);
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some("Menü"),
+                color_attachments: &[Some(attachment(out, None))],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.ui.pipeline);
+            pass.set_bind_group(
+                0,
+                if play {
+                    &self.targets.group
+                } else {
+                    &self.ui.menu
+                },
+                &[],
+            );
+            pass.set_vertex_buffer(0, verts.slice(..));
+            pass.draw(0..overlay.vertices.len() as u32, 0..1);
+        }
+        self.ctx.queue.submit([encoder.finish()]);
+        Ok(overlay)
+    }
+}
+fn attachment<'a>(
+    view: &'a TextureView,
+    resolve_target: Option<&'a TextureView>,
+) -> RenderPassColorAttachment<'a> {
+    RenderPassColorAttachment {
+        view,
+        resolve_target,
+        depth_slice: None,
+        ops: Operations {
+            load: LoadOp::Clear(Color::BLACK),
+            store: if resolve_target.is_none() {
+                StoreOp::Store
+            } else {
+                StoreOp::Discard
+            },
+        },
+    }
+}
+pub struct Display {
+    surface: Surface<'static>,
+    config: SurfaceConfiguration,
+    r: Renderer,
+}
+impl Display {
+    pub fn new(
+        window: Arc<Window>,
+        read: impl Fn(&str) -> Result<Vec<u8>, String>,
+    ) -> Result<Self, String> {
+        let size = window.inner_size();
+        let i = instance();
+        let surface = i.create_surface(window).map_err(|e| e.to_string())?;
+        let ctx = Context::new(&i, Some(&surface))?;
+        let mut config = surface
+            .get_default_config(&ctx.adapter, size.width.max(1), size.height.max(1))
+            .ok_or("Keine kompatible Anzeigefläche")?;
+        if let Some(fmt) = surface
+            .get_capabilities(&ctx.adapter)
+            .formats
+            .into_iter()
+            .find(|f| {
+                matches!(
+                    f,
+                    TextureFormat::Rgba8UnormSrgb | TextureFormat::Bgra8UnormSrgb
+                )
+            })
+        {
+            config.format = fmt;
+        }
+        surface.configure(&ctx.device, &config);
+        let r = Renderer::new(ctx, config.format, [config.width, config.height], &read)?;
+        Ok(Self { surface, config, r })
+    }
+    pub fn fps(&self) -> u32 {
+        self.r.scene.profiles[self.r.profile].fps
+    }
+    pub fn duration(&self) -> f32 {
+        self.r.scene.swirl.duration
+    }
+    pub fn resize(&mut self, size: [u32; 2]) {
+        if size.contains(&0) {
+            return;
+        }
+        self.config.width = size[0];
+        self.config.height = size[1];
+        self.surface.configure(&self.r.ctx.device, &self.config);
+        if size != self.r.targets.size {
+            self.r.targets = Targets::new(
+                &self.r.ctx,
+                &self.r.ui,
+                size,
+                self.r.scene.profiles[self.r.profile],
+            );
+        }
+    }
+    pub fn draw(
+        &mut self,
+        s: &Session,
+        mouse: Option<[f32; 2]>,
+        touch: bool,
+    ) -> Result<Overlay, String> {
+        use CurrentSurfaceTexture::*;
+        let (st, resize) = match self.surface.get_current_texture() {
+            Success(st) => (st, false),
+            Suboptimal(st) => (st, true),
+            Timeout | Occluded => return Ok(Overlay::default()),
+            Lost | Outdated => {
+                self.resize(self.r.targets.size);
+                return Ok(Overlay::default());
+            }
+            Validation => return Err("GPU-Fehler bei der Bildausgabe".into()),
+        };
+        let overlay = self.r.render(
+            &st.texture.create_view(&Default::default()),
+            s,
+            mouse,
+            touch,
+        )?;
+        self.r.ctx.queue.present(st);
+        if resize {
+            self.resize(self.r.targets.size)
+        }
+        Ok(overlay)
+    }
+}
+#[cfg(all(test, target_os = "macos"))]
+impl Renderer {
+    fn render_test(w: u32, h: u32, menu: bool) -> Result<Vec<u8>, String> {
+        use crate::{controls::Layout, session::Page};
+        use garden::{Config, Game, Store};
+        let read = |name: &str| {
+            std::fs::read(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("assets")
+                    .join(name),
+            )
+            .map_err(|e| e.to_string())
+        };
+        let mut s = Session::new(
+            Layout::parse(&read("ui/layout.json")?)?,
+            Config::parse(&read("world.json")?)?,
+            Store::new(std::env::temp_dir()),
+        );
+        let ctx = Context::new(&instance(), None)?;
+        let format = TextureFormat::Rgba8UnormSrgb;
+        let size = [w, h];
+        let out = ctx.texture(
+            size,
+            format,
+            1,
+            TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+            None,
+        );
+        let mut r = Renderer::new(ctx, format, size, &read)?;
+        if !menu {
+            let seed = std::env::var("GARTEN_SEED")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(102);
+            s.game = Some(Game::new(&s.config, 1, seed)?);
+            s.page = Page::Play;
+        }
+        r.render(&out.create_view(&Default::default()), &s, None, false)?;
+        let d = &r.ctx.device;
+        let pitch = (w * 4).next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buf = d.create_buffer(&BufferDescriptor {
+            label: None,
+            size: u64::from(pitch * h),
+            usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = d.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            out.as_image_copy(),
+            TexelCopyBufferInfo {
+                buffer: &buf,
+                layout: TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(pitch),
+                    rows_per_image: None,
+                },
+            },
+            out.size(),
+        );
+        r.ctx.queue.submit([encoder.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        buf.slice(..)
+            .map_async(MapMode::Read, move |res| tx.send(res).unwrap());
+        d.poll(PollType::wait_indefinitely())
+            .map_err(|e| e.to_string())?;
+        rx.recv().unwrap().map_err(|e| e.to_string())?;
+        let bytes: Vec<u8> = buf
+            .slice(..)
+            .get_mapped_range()
+            .map_err(|e| e.to_string())?
+            .chunks_exact(pitch as usize)
+            .flat_map(|row| row[..w as usize * 4].iter().copied())
+            .collect();
+        if let Ok(dir) = std::env::var("GARTEN_CAPTURE") {
+            let path = std::path::Path::new(&dir).join(if menu { "menu.png" } else { "game.png" });
+            let mut enc = png::Encoder::new(std::fs::File::create(path).unwrap(), w, h);
+            enc.set_color(png::ColorType::Rgba);
+            enc.write_header()
+                .unwrap()
+                .write_image_data(&bytes)
+                .unwrap();
+        }
+        Ok(bytes)
+    }
+}
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "requires a Metal graphics device"]
+    fn menu_and_game_render_distinct_pixels() {
+        let l = crate::controls::Layout::parse(include_bytes!("../assets/ui/layout.json")).unwrap();
+        let [w, h] = l.design.map(|n| n as u32);
+        let mut previous = Vec::new();
+        for menu in [true, false] {
+            let result = Renderer::render_test(w, h, menu);
+            assert!(result.is_ok(), "{:?}", result.as_ref().err());
+            let bytes = result.unwrap();
+            assert!(bytes.chunks_exact(4).any(|p| p[1] > p[0] && p[1] > 50));
+            assert!(bytes.chunks_exact(4).any(|p| p[0] > 180 && p[0] > p[2]));
+            assert_ne!(bytes.as_slice(), previous.as_slice());
+            previous = bytes;
+        }
+    }
+}
