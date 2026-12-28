@@ -12,6 +12,7 @@ Die Dateien in `assets/models/` lassen sich ohne Neukompilierung ändern. Zum Au
 - `animals.json` beschreibt die sechs Tiere einschließlich ihrer Gelenke.
 - `tools.json` enthält die Fundstücke, die Glocke und das verschlossene Tor.
 - `landmarks.json` definiert die Bäume, die Wassermühle, den Brunnen und die Eule auf ihrem Sockel.
+- `paradise.json` enthält den Rosenbogen, die Laterne, die Riesen- und Honigpilze, die Uferpflanzen und die bemoosten Steine. Die Blütenköpfe `briar` und `lacecap` zeigen entlang der lokalen positiven Z-Achse aus der Hecke heraus.
 
 Eine Szene enthält wiederverwendbare Gruppen in `parts` und die öffentlich auswählbaren Modelle in `models`. Beide sind Listen von Knoten pro Kennung. Jeder Knoten referenziert mit `use` ein Profil oder eine Gruppe. Gruppen können Teile aus allen Szenendateien verwenden. Die Listenreihenfolge bestimmt auch die Reihenfolge der Zufallswerte eines Modells.
 

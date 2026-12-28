@@ -19,6 +19,8 @@ Eine Glocke zeigt für kurze Zeit mit einem goldenen Punkt die Richtung zum Ausg
 
 Pilze verändern Wege, Blüten und Licht. Auch der Garten selbst löst Verwandlungen aus. Vertraute Tiere, Bauwerke und das Versteck bleiben erhalten. Junge Triebe zwischen zwei Stämmen zeigen, wo die Kettensäge ansetzt. Sie hat Benzin für einen Schnitt. Der Reservekanister reicht für einen weiteren. Die Öffnungen bleiben erhalten und ihre Anschlusswege wechseln. Der Garten ist auch ohne Säge lösbar.
 
+Die kleinen goldenen Honigpilze am Bach beleuchten den Wegrand. Die großen violett-roten Pilzgruppen mit schwebenden Sporen lösen beim Benutzen den Wandel aus. Der flache Bach ist begehbar.
+
 ## Spielstände
 
 Jeder neue Garten hat eine eigene Datei. Das Spiel speichert beim Anlegen, bei wichtigen Ereignissen, alle 15 Sekunden Spielzeit und beim Pausieren. Unter **Meine Gärten** stehen die jüngsten Besuche oben. Das Kreuz öffnet eine Rückfrage zum Entfernen genau dieses Gartens.
@@ -46,7 +48,17 @@ GARTEN_CAPTURE=target GARTEN_SEED=7 cargo +stable test --locked --lib gpu::tests
 cargo +stable test --locked --release --target aarch64-apple-darwin --lib benchmark_moving -- --ignored --nocapture
 ```
 
-Die Bildprüfung schreibt `target/menu.png` und `target/game.png`. Der Metal-Test rendert den größten Garten nach einer Aufwärmphase mit Bewegung, Drehung und Wandel in eine Textur. Er wartet jeweils auf die GPU. Die Messung schließt die tatsächliche Bildschirmausgabe aus. Beide Tablet-Profile werden dabei nur mit Metal auf ihre Renderkonfiguration geprüft.
+Die Bildprüfung schreibt `target/menu.png` und `target/game.png`. Mit `GARTEN_SEED=1` siehst du den Fuchs zwischen Hortensien, mit `GARTEN_SEED=87 GARTEN_TILT=6` die Lamellen im Pilzgarten. Für eine Nahansicht der Rosen verwende `GARTEN_SEED=2 GARTEN_STEPS=26 GARTEN_TURN=35 GARTEN_TILT=-4`. Der Test geht zuerst in Schritten von 1/60 Sekunde vorwärts und dreht anschließend den Blick um die angegebenen Winkel in Grad.
+
+Der Metal-Test rendert den größten Garten nach einer Aufwärmphase mit Bewegung, Drehung und Wandel in eine Textur. Er wartet jeweils auf die GPU. Die Messung schließt die tatsächliche Bildschirmausgabe aus. Beide Tablet-Profile werden dabei nur mit Metal auf ihre Renderkonfiguration geprüft.
+
+## Garten und Licht
+
+Im Vordergrund bestehen Rosen, Hortensien und Lorbeer aus einzelnen gewölbten Blättern. Beim Laden berechnet der Renderer aus 18 Richtungen die Abschattung der Modelle. Die Gelenke der Tiere bewegen die so schattierten Oberflächen mit. Die Sonne wirft zusätzliche Schatten, die auch die Lücken im Laub berücksichtigen. Die sechs nächstgelegenen Pilz- und Laternenlichter beleuchten ihre Umgebung.
+
+Für dichtes Fülllaub, Farne, Baumkronen und weiter entfernte Blüten nutzt der Renderer [Pflanzentexturen](assets/textures/QUELLEN.txt) auf gebogenen Flächen. In [scene.json](assets/scene.json) legt `relief_range` die Reichweite der detaillierten Blütenmodelle für Mac, Fire und Redmi in Feldern fest. Die Reihenfolge der Pflanzen bleibt über die Grafikprofile hinweg erhalten.
+
+Der [Bach](src/scene/brook.rs) folgt einzelnen Heckenseiten. Sein Oberflächengitter verläuft in Bögen zwischen modellierten Steinen. Die Shader berechnen Wellen, Lichtmuster und eine angenäherte Spiegelung aus den Farben von Himmel und Laub.
 
 Bei Pause und Programmende landet im Spielstandordner ein lokaler Bericht namens `performance.json`. Er enthält Zeiten bis zum ersten Bild und zur ersten Eingabe sowie Bildabstände nach 60 Aufwärmbildern. Die Daten beruhen auf den Aufrufen der Bildausgabe. Unter Android liefert die Fensterbibliothek keine Bildwiederholfrequenz. Für die Abnahme sind der tatsächliche Displaymodus, die angezeigten Bilder und die Touch-Bedienung vor Ort zu prüfen. Die Ziele sind 30 Bilder/s auf dem Fire KFTRWI und 45 Bilder/s auf dem Redmi Pad SE.
 
