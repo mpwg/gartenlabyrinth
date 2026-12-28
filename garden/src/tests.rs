@@ -182,7 +182,7 @@ fn face(g: &mut Game, x: f32, z: f32) {
     let (px, pz) = [(a, b + 1), (a, b - 1), (a - 1, b), (a + 1, b)]
         .into_iter()
         .find(|&(xx, zz)| {
-            g.tile(xx, zz) == Tile::Path
+            matches!(g.tile(xx, zz), Tile::Path|Tile::Cut)
                 && !g.items.iter().any(|i| {
                     i.x as i32 == xx
                         && i.z as i32 == zz
@@ -192,7 +192,7 @@ fn face(g: &mut Game, x: f32, z: f32) {
                         )
                 })
         })
-        .unwrap();
+        .unwrap_or_else(|| panic!("no entrance seed {} size {} at {x},{z}",g.seed,g.size));
     g.x = px as f32;
     g.z = pz as f32;
     g.yaw = (x - g.x).atan2(g.z - z);
@@ -455,4 +455,159 @@ fn spontaneous_change_during_walk_keeps_current_passage_open() {
     assert_eq!((g.x, g.z), (x, z));
     assert!(g.can_stand(x, z));
     verify_paths(&g);
+}
+
+fn wildlife(i: &Item) -> bool {
+    matches!(
+        i.kind.as_str(),
+        "fox" | "rabbit" | "squirrel" | "frog" | "bird"
+    )
+}
+
+#[test]
+fn starting_view_varies_but_always_faces_an_animal() {
+    let source = game(0, 0);
+    assert!((1..9).any(|s| (source.yaw - game(s, 0).yaw).abs() > 0.05));
+    for size in 0..4 {
+        for seed in 0..8 {
+            let g = game(seed, size);
+            let animal = g.items.iter().filter(|i| wildlife(i)).find(|i| {
+                let (x, z) = (i.x - g.x, i.z - g.z);
+                x.hypot(z) < 2. && (x * g.yaw.sin() - z * g.yaw.cos()) / x.hypot(z) > 0.9
+            });
+            assert!(animal.is_some(), "size {size}, seed {seed}");
+        }
+    }
+}
+
+fn steps_to(g: &Game, animal: &Item, goal: &Item) -> usize {
+    use std::collections::{HashSet, VecDeque};
+    let mut seen = HashSet::new();
+    let mut queue = VecDeque::from([(animal.x.round() as i32, animal.z.round() as i32, 0)]);
+    while let Some((x, z, d)) = queue.pop_front() {
+        if (x as f32, z as f32) == (goal.x, goal.z) {
+            return d;
+        }
+        if !seen.insert((x, z))
+            || !matches!(g.tile(x, z), Tile::Path | Tile::Cut)
+            || g.items.iter().any(|i| {
+                i.x == x as f32
+                    && i.z == z as f32
+                    && matches!(
+                        i.kind.as_str(),
+                        "mill" | "fountain" | "statue" | "oak" | "willow" | "gate"
+                    )
+            })
+        {
+            continue;
+        }
+        queue.extend([
+            (x - 1, z, d + 1),
+            (x + 1, z, d + 1),
+            (x, z - 1, d + 1),
+            (x, z + 1, d + 1),
+        ]);
+    }
+    panic!("goal inaccessible")
+}
+
+#[test]
+fn a_nearby_animal_guides_along_walkable_paths_to_the_current_goal() {
+    for goal in ["key", "gate"] {
+        let mut g = game(47, 1);
+        let (x, z) = (g.x, g.z);
+        if goal == "gate" {
+            use_item(&mut g, "key");
+            (g.x, g.z) = (x, z);
+        }
+        let goal = find(&g, goal);
+        let guide = g
+            .items
+            .iter()
+            .filter(|i| wildlife(i))
+            .min_by(|a, b| {
+                let dist = |i: &Item| (i.x - x).hypot(i.z - z);
+                dist(a).total_cmp(&dist(b))
+            })
+            .unwrap()
+            .clone();
+        let initial = steps_to(&g, &guide, &goal);
+        let mut last = (guide.x, guide.z);
+        for _ in 0..36 {
+            g.step(0.1, 0., 0.);
+            let animal = g.items.iter().find(|i| i.id == guide.id).unwrap();
+            assert!(g.can_stand(animal.x, animal.z));
+            assert!(
+                (animal.x - last.0).hypot(animal.z - last.1) < 0.2,
+                "teleported"
+            );
+            last = (animal.x, animal.z);
+        }
+        let animal = g.items.iter().find(|i| i.id == guide.id).unwrap();
+        assert!(
+            steps_to(&g, animal, &goal) < initial,
+            "failed to guide towards {}",
+            goal.kind
+        );
+    }
+}
+
+#[test]
+fn moving_animals_keep_their_footing_through_a_change_and_save() {
+    let mut g = game(33, 0);
+    for _ in 0..30 {
+        g.step(0.1, 0., 0.);
+    }
+    assert!(
+        g.items
+            .iter()
+            .any(|i| wildlife(i) && (i.x.fract() != 0. || i.z.fract() != 0.))
+    );
+    use_item(&mut g, "mushroom");
+    let dir = TempDir::new("animals");
+    let store = Store::new(dir.0.clone());
+    store.save(&g).unwrap();
+    let mut reload = store.load(g.seed).unwrap();
+    for _ in 0..30 {
+        g.step(0.1, 0., 0.);
+        reload.step(0.1, 0., 0.);
+        for animal in g.items.iter().filter(|i| wildlife(i)) {
+            assert!(g.can_stand(animal.x, animal.z));
+        }
+    }
+    assert_eq!(
+        serde_json::to_string(&g).unwrap(),
+        serde_json::to_string(&reload).unwrap()
+    );
+}
+
+#[test]
+fn rejects_broken_boundaries_or_invalid_destinations_in_saved_gardens() {
+    let dir=TempDir::new("damaged");
+    let store=Store::new(dir.0.clone());
+    let g=game(40,0);
+    store.save(&g).unwrap();
+    let file=dir.0.join(format!("{}.json",g.seed));
+    let bytes=std::fs::read(&file).unwrap();
+    let mut broken:serde_json::Value=serde_json::from_slice(&bytes).unwrap();
+    let moving=broken["game"]["items"].as_array_mut().unwrap().iter_mut()
+        .find(|it| it["motion"].is_object()).unwrap();
+    moving["motion"]["to"]=g.tiles.len().into();
+    std::fs::write(&file,serde_json::to_vec(&broken).unwrap()).unwrap();
+    assert!(store.load(g.seed).is_err(),"animal walks off the map");
+    let mut broken:serde_json::Value=serde_json::from_slice(&bytes).unwrap();
+    let gate=find(&g,"gate");
+    let edge=gate.x as usize;
+    broken["game"]["tiles"][edge]="Path".into();
+    std::fs::write(&file,serde_json::to_vec(&broken).unwrap()).unwrap();
+    assert!(store.load(g.seed).is_err(),"outer wall missing");
+}
+
+#[test]
+fn slot_labels_distinguish_seeds_with_matching_clock_precision() {
+    let dir=TempDir::new("labels");
+    let store=Store::new(dir.0.clone());
+    for seed in [10_000_000,20_000_000] {store.save(&game(seed,0)).unwrap();}
+    let slots=store.list().unwrap();
+    assert_ne!(slots[0].name,slots[1].name);
 }

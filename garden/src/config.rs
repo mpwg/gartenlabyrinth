@@ -18,6 +18,8 @@ pub struct Config {
     pub(crate) reach: f32,
     pub(crate) view_angle_degrees: f32,
     pub(crate) animal_speed: f32,
+    pub(crate) animal_pause: [f32; 2],
+    pub(crate) animal_turn: f32,
     pub(crate) guide_range: f32,
     pub(crate) change_seconds: [f32; 2],
     pub(crate) hint_seconds: f32,
@@ -42,6 +44,7 @@ pub(crate) struct Start {
     pub u: f32,
     pub v: f32,
     pub yaw: f32,
+    pub yaw_spread: f32,
     pub pitch: f32,
 }
 
@@ -77,6 +80,7 @@ impl Config {
             fraction(self.start.u)
                 && (0.5..=1.).contains(&self.start.v)
                 && self.start.yaw.is_finite()
+                && (0.0..=std::f32::consts::PI).contains(&self.start.yaw_spread)
                 && self.start.pitch.abs() <= std::f32::consts::FRAC_PI_2,
             "start",
         )?;
@@ -136,6 +140,11 @@ impl Config {
             "reach/view_angle_degrees",
         )?;
         check((1.0..=20.).contains(&self.guide_range), "guide_range")?;
+        let [lo, hi] = self.animal_pause;
+        check(
+            lo >= 0. && hi >= lo && hi.is_finite() && (0.1..=20.).contains(&self.animal_turn),
+            "animal_pause/animal_turn",
+        )?;
         let [min, max] = self.change_seconds;
         check(min >= 1. && min <= max && max.is_finite(), "change_seconds")?;
         check(

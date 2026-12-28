@@ -28,6 +28,7 @@ impl Game {
         if dz != 0. && self.can_stand(self.x, self.z + dz) {
             self.z += dz;
         }
+        self.move_animals(dt);
         self.next_change -= dt;
         if self.next_change <= 0. {
             self.transform();
@@ -152,6 +153,7 @@ impl Game {
             }
             self.fuel -= 1;
             self.tiles[(id - HEDGE_ID) as usize] = Tile::Cut;
+            self.routes.clear();
             return "Der Durchgang bleibt offen.".into();
         }
         let pos = self.items.iter().position(|i| i.id == id).unwrap();
@@ -167,6 +169,7 @@ impl Game {
             }
             "key" => {
                 self.key = true;
+                self.routes.clear();
                 "Schlüssel gefunden! Jetzt zum Tor."
             }
             "saw" => {

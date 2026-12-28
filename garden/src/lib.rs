@@ -23,6 +23,8 @@ pub struct Item {
     pub x: f32,
     pub z: f32,
     pub yaw: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    motion: Option<animals::Motion>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -48,8 +50,11 @@ pub struct Game {
     next_change: f32,
     hint_time: f32,
     hiding_place: String,
+    #[serde(skip)]
+    routes: Vec<usize>,
 }
 
+mod animals;
 mod maze;
 
 mod play;

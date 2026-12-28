@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use super::{Config, Game, Item, Tile, config::LANDMARKS};
+use super::{
+    Config, Game, Item, Tile,
+    animals::Motion,
+    config::{ANIMALS, LANDMARKS},
+};
 use std::f32::consts::TAU;
 
 // SplitMix64 keeps the same scene and shuffle order on both platforms.
@@ -55,10 +59,13 @@ impl Game {
             next_change: 0.,
             hint_time: 0.,
             hiding_place: String::new(),
+            routes: Vec::new(),
         };
         game.place_items()?;
         game.carve();
         game.next_change = game.random(config.change_seconds);
+        let spread = config.start.yaw_spread;
+        game.yaw += game.random([-spread, spread]);
         Ok(game)
     }
 
@@ -88,6 +95,7 @@ impl Game {
             x: x as f32,
             z: z as f32,
             yaw,
+            motion: ANIMALS.contains(&kind).then_some(Motion::default()),
         });
     }
 
@@ -150,13 +158,18 @@ impl Game {
                 .pop()
                 .ok_or("assets/world.json: kein Platz für Fundstücke")?;
             let yaw = self.random([0., TAU]);
-            self.add(kind, x, z, yaw);
+            if self.items.iter().all(|i| i.motion.is_none()) && ANIMALS.contains(&kind) {
+                self.add(kind, start.0, start.1 - 1, self.config.gate.yaw);
+            } else {
+                self.add(kind, x, z, yaw);
+            }
         }
         Ok(())
     }
 
     pub(super) fn transform(&mut self) {
         self.changes = self.changes.saturating_add(1);
+        self.routes.clear();
         self.carve();
         self.next_change = self.random(self.config.change_seconds);
     }
@@ -196,6 +209,13 @@ impl Game {
             let start = self.x as usize + self.z as usize * w;
             self.tiles[start - w] = Tile::Path;
         } else {
+            for i in self.items.iter().filter(|i| i.motion.is_some()) {
+                let current = i.x.round() as usize + i.z.round() as usize * w;
+                self.tiles[current] = old[current];
+                if let Some(next) = i.motion.and_then(|m| m.to) {
+                    self.tiles[next] = old[next];
+                }
+            }
             let r = self.config.radius;
             for x in [self.x - r, self.x + r] {
                 for z in [self.z - r, self.z + r] {

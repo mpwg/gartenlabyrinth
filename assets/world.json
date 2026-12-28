@@ -7,7 +7,7 @@
     { "columns": 22, "rows": 22, "loops": 37, "weak":  47, "landmarks": 5, "animals": 32, "mushrooms":  8 },
     { "columns": 39, "rows": 39, "loops": 88, "weak": 131, "landmarks": 5, "animals": 60, "mushrooms": 16 }
   ],
-  "start": { "u": 0.50, "v": 1.0, "yaw": 0.0, "pitch": -0.07 },
+  "start": { "u": 0.50, "v": 1.0, "yaw": 0.0, "yaw_spread": 0.2, "pitch": -0.10 },
   "gate": { "u": [0.0,1.0], "v": 0.0, "yaw": 3.1415927 },
   "landmarks": ["oak", "fountain", "willow", "statue", "mill"],
   "animals": ["fox", "rabbit", "bird", "squirrel", "frog"],
@@ -17,6 +17,8 @@
   "reach": 1.55,
   "view_angle_degrees": 30,
   "animal_speed": 0.92,
+  "animal_pause": [0.25, 0.75],
+  "animal_turn": 5.2,
   "guide_range": 3.6,
   "change_seconds": [120,195],
   "hint_seconds": 18,
