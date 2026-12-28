@@ -14,7 +14,11 @@ impl Program<'_> {
     fn build(self, d: &Device) -> RenderPipeline {
         let targets = [Some(ColorTargetState {
             format: self.output,
-            blend: self.depth.is_none().then_some(BlendState::ALPHA_BLENDING),
+            blend: match self.fragment {
+                Some("glimmer") => Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                Some("color") => Some(BlendState::ALPHA_BLENDING),
+                _ => None,
+            },
             write_mask: ColorWrites::ALL,
         })];
         let vertex = VertexState {
@@ -27,7 +31,7 @@ impl Program<'_> {
             module: self.module,
             entry_point: Some(name),
             compilation_options: Default::default(),
-            targets: &targets,
+            targets: if name == "cast_leaf" { &[] } else { &targets },
         });
         d.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some(self.vertex),
@@ -82,13 +86,13 @@ pub(super) fn ui_pipeline(d: &Device, output: TextureFormat, source: String) -> 
     }
     .build(d)
 }
-pub(super) fn scene_pipelines(d: &Device, samples: u32, source: String) -> [RenderPipeline; 3] {
+pub(super) fn scene_pipelines(d: &Device, samples: u32, source: String) -> [RenderPipeline; 4] {
     let module = &shader(d, source);
     let buffers = &[
         Some(VertexBufferLayout {
             array_stride: size_of::<Point>() as u64,
             step_mode: VertexStepMode::Vertex,
-            attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4],
+            attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4,5=>Float32x3],
         }),
         Some(VertexBufferLayout {
             array_stride: size_of::<Placement>() as u64,
@@ -108,7 +112,7 @@ pub(super) fn scene_pipelines(d: &Device, samples: u32, source: String) -> [Rend
     [
         Program {
             vertex: "shadow_vertex",
-            fragment: None,
+            fragment: Some("cast_leaf"),
             samples: 1,
             ..lit
         }
@@ -121,7 +125,14 @@ pub(super) fn scene_pipelines(d: &Device, samples: u32, source: String) -> [Rend
             ..lit
         }
         .build(d),
-        lit.build(d),
+        Program { ..lit }.build(d),
+        Program {
+            vertex: "model",
+            fragment: Some("glimmer"),
+            depth: Some(false),
+            ..lit
+        }
+        .build(d),
     ]
 }
 #[test]
@@ -136,5 +147,20 @@ fn validate_shaders_without_graphics_device() {
         Validator::new(ValidationFlags::all(), Capabilities::empty())
             .validate(&module)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+    }
+}
+
+#[test]
+fn plant_and_gravel_maps_are_bound_in_the_garden_shader() {
+    let module =
+        naga::front::wgsl::parse_str(include_str!("../../assets/shaders/garden.wgsl")).unwrap();
+    for name in ["boxwood", "gravel", "botany", "canopy"] {
+        assert!(
+            module
+                .global_variables
+                .iter()
+                .any(|(_, v)| v.name.as_deref() == Some(name) && v.binding.is_some()),
+            "Missing {name}"
+        );
     }
 }

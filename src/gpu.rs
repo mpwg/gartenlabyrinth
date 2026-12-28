@@ -106,8 +106,9 @@ struct Point {
     normal: [f32; 3],
     color: [f32; 3],
     glow: f32,
+    surface: [f32; 3],
 }
-fn points(mesh: &topiary::Mesh) -> Vec<Point> {
+fn points(mesh: &topiary::Mesh, name: &str) -> Vec<Point> {
     mesh.vertices
         .iter()
         .map(|v| Point {
@@ -115,6 +116,19 @@ fn points(mesh: &topiary::Mesh) -> Vec<Point> {
             normal: v.normal,
             color: v.color,
             glow: v.glow,
+            surface: [
+                0.,
+                0.,
+                match name {
+                    s if s.starts_with("hedge") => 2.,
+                    "rabbit" | "fox" | "squirrel" | "stag" | "bird" | "frog" => 8.,
+                    "pebble" | "mossrock" => 9.,
+                    "tree" | "oak" | "willow" | "mill" | "rose_arch" | "weak" | "cut"
+                    | "fountain" => 12.,
+                    "giant_cap" | "mushroom" | "garden_lamp" => 13.,
+                    _ => 0.,
+                },
+            ],
         })
         .collect()
 }
@@ -322,6 +336,7 @@ struct Renderer {
     casts: Pass,
     sky: Pass,
     garden: Pass,
+    light_fx: Pass,
     targets: Targets,
     instances: Stream,
     ui: Compositor,
@@ -359,17 +374,25 @@ impl Renderer {
                 .ok_or_else(|| format!("Modell fehlt: {name}"))?;
             let model = Geometry::new(
                 d,
-                &points(&mesh),
+                &points(&mesh, &name),
                 &mesh.indices,
                 scene.animations.contains(&name),
             );
             geometry.insert(name, model);
         }
+        for shape in &scene.planting.sprays {
+            let (verts, indices) = foliage(shape);
+            geometry.insert(
+                shape.name.clone(),
+                Geometry::new(d, &verts, &indices, false),
+            );
+        }
         let path = scene.path.map(|position| Point {
             position,
             normal: glam::Vec3::Y.to_array(),
             color: [1.; 3],
-            glow: -1.,
+            glow: 0.,
+            surface: [0., 0., 1.],
         });
         geometry.insert(
             "path".into(),
@@ -391,12 +414,41 @@ impl Renderer {
             ..Default::default()
         });
         let source = String::from_utf8(read("shaders/garden.wgsl")?).map_err(|e| e.to_string())?;
-        let [cast, cloud, lit] = scene_pipelines(d, q.samples, source);
+        let [cast, cloud, lit, effects] = scene_pipelines(d, q.samples, source);
         let single = |pipeline| Pass {
             group: bindings(d, &pipeline, &[camera.as_entire_binding()]),
             pipeline,
         };
-        let casts = single(cast);
+        let fabric = d.create_sampler(&SamplerDescriptor {
+            address_mode_u: AddressMode::Repeat,
+            address_mode_v: AddressMode::Repeat,
+            min_filter: FilterMode::Linear,
+            mag_filter: FilterMode::Linear,
+            mipmap_filter: MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let mut maps = Vec::new();
+        for name in &scene.planting.textures {
+            let path = format!("textures/{name}.png");
+            maps.push(
+                textures::texture(&ctx, &read(&path)?, scene.planting.limits[profile])
+                    .map_err(|e| format!("{path}: {e}"))?,
+            );
+        }
+        let casts = Pass {
+            group: bindings(
+                d,
+                &cast,
+                &[
+                    camera.as_entire_binding(),
+                    BindingResource::TextureView(&maps[2]),
+                    BindingResource::TextureView(&maps[3]),
+                    BindingResource::Sampler(&fabric),
+                ],
+            ),
+            pipeline: cast,
+        };
+        let light_fx = single(effects);
         let sky = single(cloud);
         let garden = Pass {
             group: bindings(
@@ -404,8 +456,13 @@ impl Renderer {
                 &lit,
                 &[
                     camera.as_entire_binding(),
+                    BindingResource::TextureView(&maps[2]),
+                    BindingResource::TextureView(&maps[3]),
+                    BindingResource::Sampler(&fabric),
                     BindingResource::TextureView(&shadow),
                     BindingResource::Sampler(&sampler),
+                    BindingResource::TextureView(&maps[0]),
+                    BindingResource::TextureView(&maps[1]),
                 ],
             ),
             pipeline: lit,
@@ -419,6 +476,7 @@ impl Renderer {
             camera,
             shadow,
             casts,
+            light_fx,
             sky,
             garden,
             targets,
@@ -440,8 +498,11 @@ impl Renderer {
                 .ok_or_else(|| format!("Modell fehlt: {name}"))?;
             if model.pose.is_some_and(|p| p != pose) {
                 let mesh = self.library.mesh(&name, frame.camera.eye[3]).unwrap();
-                ctx.queue
-                    .write_buffer(&model.vertices, 0, bytemuck::cast_slice(&points(&mesh)));
+                ctx.queue.write_buffer(
+                    &model.vertices,
+                    0,
+                    bytemuck::cast_slice(&points(&mesh, &name)),
+                );
                 model.pose = Some(pose);
             }
             let start = records.len() as u32;
@@ -480,18 +541,30 @@ impl Renderer {
                 self.garden.set(&mut pass)
             }
             pass.set_vertex_buffer(1, instance_data.slice(..));
-            for (name, range) in &batches {
-                if shadow && matches!(name.as_str(), "path" | "pebble" | "spore") {
-                    continue;
-                }
+            let draw = |pass: &mut RenderPass, name: &str, range: std::ops::Range<u32>| {
                 let g = &self.geometry[name];
                 pass.set_vertex_buffer(0, g.vertices.slice(..));
                 pass.set_index_buffer(g.indices.slice(..), IndexFormat::Uint32);
-                pass.draw_indexed(0..g.count, 0, range.clone());
+                pass.draw_indexed(0..g.count, 0, range);
+            };
+            for (name, range) in &batches {
+                if matches!(name.as_str(), "contact" | "spangle") {
+                    continue;
+                }
+                if shadow && matches!(name.as_str(), "path" | "pebble" | "spore") {
+                    continue;
+                }
+                draw(&mut pass, name, range.clone());
             }
             if !shadow {
                 self.sky.set(&mut pass);
                 pass.draw(0..3, 0..1);
+                self.light_fx.set(&mut pass);
+                for (name, range) in &batches {
+                    if matches!(name.as_str(), "contact" | "spangle") {
+                        draw(&mut pass, name, range.clone());
+                    }
+                }
             }
         }
         Ok(())
@@ -833,4 +906,56 @@ fn benchmark_moving_garden_and_transformation() -> Result<(), String> {
     }
     std::fs::remove_dir_all(dir).unwrap();
     Ok(())
+}
+
+#[test]
+fn foliage_wraps_in_depth_and_presents_real_surface_normals() {
+    let scene = Scene::parse(include_bytes!("../assets/scene.json")).unwrap();
+    for spray in &scene.planting.sprays {
+        if spray.depth <= 0. {
+            continue;
+        }
+        let (points, indices) = foliage(spray);
+        assert!(indices.len() >= 24);
+        assert!(points.iter().any(|p| p.position[2] > spray.depth * 0.40));
+        assert!(points.iter().any(|p| p.normal[0].abs() > 0.05));
+        for p in points {
+            assert!(glam::Vec3::from(p.normal).is_normalized())
+        }
+    }
+}
+fn foliage(s: &crate::scene::planting::Spray) -> (Vec<Point>, Vec<u32>) {
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let n = s.divisions;
+    let [u0, v0, w, h] = s.atlas;
+    // Curved crown with a sloping axis. Tangents are differentiated analytically.
+    for j in 0..=n {
+        for i in 0..=n {
+            let u = i as f32 / n as f32;
+            let v = j as f32 / n as f32;
+            let x = (u - 0.5) * s.width;
+            let y = 0.5 - v;
+            let z = s.depth * (1. - 2.95 * ((u - 0.5).powi(2) + y * y)) + s.lean * y;
+            let normal = glam::Vec3::new(
+                5.9 * s.depth * (u - 0.5) / s.width,
+                5.9 * s.depth * y - s.lean,
+                1.,
+            )
+            .normalize();
+            vertices.push(Point {
+                position: [x, y, z],
+                normal: normal.into(),
+                color: [1.; 3],
+                glow: 0.,
+                surface: [u0 + w * u, v0 + h * v, s.material as f32],
+            });
+            if i < n && j < n {
+                let a = j * (n + 1) + i;
+                let b = a + n + 1;
+                indices.extend([a, b, a + 1, b, b + 1, a + 1]);
+            }
+        }
+    }
+    (vertices, indices)
 }

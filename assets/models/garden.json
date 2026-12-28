@@ -104,24 +104,16 @@
   "models":{
     "spore":[{"use":"bud","paint":"nectar","glow":1}],
     "hedge0":[
-      {"use":"hedgerow","paint":"juniper","turn":[0,45,0]},
-      {"use":"shrubFace","paint":"mint","repeat":{"count":4,"spin":[0,90,0]}},
-      {"use":"ramblingRose","repeat":{"count":4,"spin":[0,90,0]}}
+      {"use":"hedgerow","paint":"juniper","turn":[0,45,0]}
     ],
     "hedge1":[
-      {"use":"hedgerow","paint":"myrtle","turn":[0,45,0]},
-      {"use":"shrubFace","paint":"sage","repeat":{"count":4,"spin":[0,90,0]}},
-      {"use":"hydrangeas","repeat":{"count":4,"spin":[0,90,0]}}
+      {"use":"hedgerow","paint":"myrtle","turn":[0,45,0]}
     ],
     "hedge2":[
-      {"use":"hedgerow","paint":"yew","turn":[0,45,0]},
-      {"use":"shrubFace","paint":"linden","repeat":{"count":4,"spin":[0,90,0]}},
-      {"use":"fernSprig","paint":"mint","turn":[-31,0,-13],"at":[-0.74,0,-1.74],"repeat":{"count":4,"spin":[0,90,0]}}
+      {"use":"hedgerow","paint":"yew","turn":[0,45,0]}
     ],
     "hedge3":[
-      {"use":"hedgerow","paint":"ivy","turn":[0,45,0]},
-      {"use":"shrubFace","paint":"ocean","repeat":{"count":4,"spin":[0,90,0]}},
-      {"use":"toadstools","repeat":{"count":4,"spin":[0,90,0]}}
+      {"use":"hedgerow","paint":"ivy","turn":[0,45,0]}
     ],
     "weak":[
       {"use":"arch"},

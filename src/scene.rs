@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use bytemuck::{Pod, Zeroable};
 use garden::Game;
+pub mod planting;
 use glam::{
     Vec3,
     camera::rh::{proj::directx, view},
@@ -11,6 +12,7 @@ use std::collections::BTreeMap;
 pub struct Scene {
     pub version: u8,
     pub unit: String,
+    pub planting: planting::Planting,
     pub cell: f32,
     pub eye: f32,
     pub fov: f32,
@@ -119,6 +121,7 @@ impl Scene {
     pub fn parse(b: &[u8]) -> Result<Self, String> {
         let s: Self = serde_json::from_slice(b).map_err(|e| format!("scene.json: {e}"))?;
         if s.unit != "m"
+            || !s.planting.valid()
             || s.version != 1
             || s.near <= 0.
             || s.cell <= 0.
@@ -223,8 +226,11 @@ impl Scene {
                     continue;
                 }
                 if tile == Tile::Wall {
-                    if r() < self.tree_chance {
-                        f.put("tree", pos, 0.84 + 0.46 * r(), r() * TAU, tint, b)
+                    if b == 3 && r() < 0.42 {
+                        f.put("giant_cap", pos, 0.91 + r() * 0.43, r() * TAU, tint, b);
+                    } else if r() < self.tree_chance {
+                        self.planting
+                            .tree(&mut f, pos, 0.87 + r() * 0.45, b, &mut r);
                     }
                     if [(-1, 0), (1, 0), (0, 1), (0, -1)]
                         .iter()
@@ -241,7 +247,7 @@ impl Scene {
                     }
                     continue;
                 }
-                f.put("path", pos, self.cell, 0., 1., b);
+                self.borders(&mut f, g, [x, z], profile, distance, &mut r);
                 if matches!(tile, Tile::Weak | Tile::Cut) {
                     let angle = if open(x - 1, z) && open(x + 1, z) {
                         FRAC_PI_2
@@ -337,20 +343,37 @@ impl Scene {
             }
             let b = g.biome(i.x.round() as i32, i.z.round() as i32);
             let yaw = if i.kind == "key" { g.elapsed } else { i.yaw };
-            f.put(
-                if Some(i.id) == visitor {
-                    "stag"
-                } else if g.won && i.kind == "gate" {
-                    "open_gate"
-                } else {
-                    &i.kind
-                },
-                location,
-                1.,
-                yaw,
-                1.,
-                b,
-            );
+            let name = if Some(i.id) == visitor {
+                "stag"
+            } else if g.won && i.kind == "gate" {
+                "open_gate"
+            } else {
+                &i.kind
+            };
+            let size = self.planting.animal_scales.get(name).copied().unwrap_or(1.);
+            f.put(name, location, size, yaw, 1., b);
+            if self.planting.animal_scales.contains_key(name) {
+                f.put("contact", location, size * 0.81, yaw, 0.68, b);
+            }
+            if matches!(name, "oak" | "willow") {
+                for k in 0..15 {
+                    let a = k as f32 * 2.4;
+                    let [h, s, r, t] = self.planting.canopy;
+                    let point = Vec3::new(
+                        r * a.sin(),
+                        if k >= 11 { t } else { h + a.cos() * s * 0.54 },
+                        r * a.cos(),
+                    );
+                    f.put(
+                        "boughs",
+                        location + point,
+                        self.planting.crown_width,
+                        -a,
+                        1.,
+                        b,
+                    );
+                }
+            }
             if let Some(h) = self.aura.get(&i.kind) {
                 let a = &self.swirl;
                 for k in 0..12u32 {
@@ -523,4 +546,51 @@ fn unknown_animated_model_is_reported_at_load_time() {
     .unwrap();
     let problem = scene.check_models(&lib.names()).unwrap_err();
     assert!(problem.contains("scene.json") && problem.contains("missing_animal"));
+}
+
+#[test]
+fn the_way_in_is_framed_by_flowers_and_the_arch_follows_a_clear_path() {
+    let c = garden::Config::parse(include_bytes!("../assets/world.json")).unwrap();
+    let scene = Scene::parse(include_bytes!("../assets/scene.json")).unwrap();
+    for seed in [2, 7, 23, 42, 102] {
+        let game = Game::new(&c, 1, seed).unwrap();
+        for profile in 0..3 {
+            let frame = scene.frame(&game, 1., profile, 0., 0.);
+            for name in [
+                "rose_arch",
+                "sprig",
+                "blush",
+                "blue",
+                "fern",
+                "mossrock",
+                "petals",
+                "spangle",
+            ] {
+                assert!(frame.groups.contains_key(name), "seed {seed}: {name} fehlt");
+            }
+            for arch in &frame.groups["rose_arch"] {
+                let [x, _, z] = arch.point.map(|d| (d / scene.cell).round() as i32);
+                assert_eq!(game.tile(x, z), Tile::Path);
+                let [dx, dz] = if arch.rotation[0].abs() < 0.5 {
+                    [1, 0]
+                } else {
+                    [0, 1]
+                };
+                for sign in [-1, 1] {
+                    assert!(matches!(
+                        game.tile(x + sign * dx, z + sign * dz),
+                        Tile::Path | Tile::Cut
+                    ));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn all_seasons_have_a_blue_summer_sky_and_warm_light() {
+    let scene = Scene::parse(include_bytes!("../assets/scene.json")).unwrap();
+    for [red, green, blue] in scene.sky {
+        assert!(blue > green && green > red && blue > 0.8);
+    }
 }

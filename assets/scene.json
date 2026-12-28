@@ -1,12 +1,29 @@
 {
- "version":1,"unit":"m","cell":3.2,"eye":1.53,"fov":66,"near":0.052,
- "sun":[-0.58,0.86,-0.39],"sky":[[0.29,0.66,0.93],[0.3,0.65,0.89],[0.25,0.62,0.69],[0.16,0.17,0.43]],
- "haze":[[1,0.93,0.74],[0.86,0.96,1],[0.98,0.9,0.63],[0.65,0.5,0.76]],
+ "version":1,"unit":"m","cell":3.2,"eye":1.33,"fov":57,"near":0.052,
+ "sun":[-0.42,0.96,-0.65],
+ "sky":[[0.29,0.64,0.99],[0.33,0.72,1],[0.34,0.67,0.99],[0.39,0.56,0.98]],
+ "haze":[[1,0.96,0.78],[0.92,0.96,1],[1,0.92,0.69],[0.88,0.84,1]],
+ "planting":{
+   "hedge_height":2.78,"tufts":[7,4,5],"canopy":[4.18,1.26,1.48,6.1],"crown_width":2.95,
+   "arch":[1.50,1.65,0.32],"arch_chance":0.175,"bloom_size":[0.34,0.61],
+   "animal_scales":{"fox":1.48,"rabbit":1.48,"bird":1.47,"frog":1.38,"squirrel":1.52,"stag":1.13},
+   "limits":[2048,1024,1536],
+   "textures":["boxwood","path","botany","canopy"],
+   "sprays":[
+     {"name":"sprig","atlas":[0.002,0.002,0.496,0.496],"width":1,"depth":0.19,"lean":-0.12,"material":3,"divisions":3},
+     {"name":"blush","atlas":[0.503,0.002,0.495,0.495],"width":1,"depth":0.26,"lean":-0.19,"material":4,"divisions":5},
+     {"name":"blue","atlas":[0.002,0.503,0.496,0.495],"width":1,"depth":0.27,"lean":-0.22,"material":5,"divisions":5},
+     {"name":"fern","atlas":[0.503,0.504,0.495,0.494],"width":1.19,"depth":0.19,"lean":-0.16,"material":6,"divisions":3},
+     {"name":"boughs","atlas":[0.002,0.003,0.996,0.994],"width":1.5,"depth":0.27,"lean":0.5,"material":7,"divisions":4},
+     {"name":"spangle","atlas":[0,0,1,1],"width":1,"depth":0,"lean":0,"material":10,"divisions":1},
+     {"name":"contact","atlas":[0,0,1,1],"width":1,"depth":0,"lean":0,"material":11,"divisions":1}
+   ]
+ },
  "profiles":[
  {"scale":1,"range":12,"detail":6,"shadow":2048,"light_span":36,"samples":4,"fps":60},
  {"scale":0.535,"range":7,"detail":3,"shadow":512,"light_span":20,"samples":1,"fps":30},
  {"scale":0.57,"range":9,"detail":4,"shadow":1024,"light_span":26,"samples":1,"fps":45}],
- "walking":[0.033,0.68],"border":0.42,"flowers":5,"pebbles":5,"pebble_scale":[0.19,0.64],"motes":5,"rare_chance":0.04,"tree_chance":0.083,
+ "walking":[0.033,0.68],"border":0.397,"flowers":3,"pebbles":3,"pebble_scale":[0.12,0.29],"motes":5,"rare_chance":0.04,"tree_chance":0.25,
  "path":[[-0.5,0,-0.5],[-0.5,0,0.5],[0.5,0,0.5],[0.5,0,-0.5]],
  "animations":["stag","fox","squirrel","rabbit","bird","frog","mill"],
  "biomes":["Rosengarten","Hortensienhain","Farnwald","Pilzgarten"],
