@@ -1,0 +1,15 @@
+[
+  ["index.json","/version", 44, "version"],
+  ["index.json","/units", "inches", "units"],
+  ["index.json","/scenes/0", "../not-in-package", "../not-in-package"],
+  ["index.json","/paints/ruby/0","35fg00", "ruby"],
+  ["index.json","/profiles/kite/sides",2, "kite"],
+  ["index.json","/profiles/kite/rings/1",[0,0,0,0,0], "kite"],
+  ["sample.json","/parts/garnet/0/use","garnet", "garnet"],
+  ["sample.json","/parts/garnet/0/use","unknown", "unknown"],
+  ["sample.json","/parts/garnet/0/paint","rose", "rose"],
+  ["sample.json","/parts/garnet/0/glow",1.25, "garnet"],
+  ["sample.json","/parts/garnet/0/size",[0,1,1], "garnet"],
+  ["sample.json","/parts/garnet/0/size",[1,1e64,1], "garnet"],
+  ["sample.json","/models/ring",[], "ring"]
+]

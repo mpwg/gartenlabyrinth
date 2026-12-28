@@ -1,0 +1,12 @@
+{
+  "crown":[{"use":"kite","paint":"ruby","at":[3,0,0],"repeat":{"count":4,"spin":[0,90,0]}}],
+  "row":[{"use":"kite","paint":"ruby","repeat":{"count":4,"step":[3,0,0]}}],
+  "spray":[{"use":"kite","paint":"ruby","repeat":{"count":10,"spread":[1,1,1],"tilt":[20,20,20],"vary":0.1,"shade":0.25}}],
+  "arm":[{"use":"garnet","at":[0,1,0],"motion":{"period":4,"wave":[0,0,-90]}}],
+  "wheel":[{"use":"garnet","at":[0,1,0],"motion":{"period":4,"spin":[360,0,0]}}],
+  "broken":[{"use":"garnet","motion":{"period":0,"wave":[0,0,-90]}}],
+  "empty":[{"use":"garnet","repeat":{"count":0}}],
+  "excess":[{"use":"garnet","repeat":{"count":3,"vary":1.1}}],
+  "times":[0,1,4],
+  "swing_tip":[2,1,0],"wheel_tip":[0,1,2],"row_tip":[9,1,0],"crown_tip":[0,1,-3]
+}

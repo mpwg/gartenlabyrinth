@@ -1,0 +1,4 @@
+{
+  "parts":{"garnet":[{"use":"kite","paint":"ruby","size":[3,2,1],"glow":0.5}]},
+  "models":{"ring":[{"use":"garnet","at":[1,2,-3],"turn":[0,90,0]}]}
+}

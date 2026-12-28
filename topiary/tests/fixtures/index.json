@@ -1,0 +1,7 @@
+{
+  "license":"AGPL-3.0-or-later",
+  "version":1,"units":"m","seed":732,
+  "scenes":["sample.json"],
+  "paints":{"ruby":["330000","ff6600"]},
+  "profiles":{"kite":{"sides":4,"rings":[[-1,0,0,0,0],[0,1,1,0,0],[1,0,0,0,0]]}}
+}
