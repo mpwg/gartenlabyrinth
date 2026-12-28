@@ -278,3 +278,36 @@ fn verge_species_are_distinct_even_without_color() {
         shapes.push(shape);
     }
 }
+
+#[test]
+fn external_pose_moves_only_the_named_subtree_and_keeps_the_template_intact() {
+    let model = serde_json::json!([
+        {"use":"kite","paint":"ruby","bone":"tip","at":[0., 1., 0.],
+         "motion":{"period":2.,"wave":[0.,0.,90.]}},
+        {"use":"kite","paint":"ruby"}
+    ]);
+    let library = edit("sample.json", "/models/ring", &model).unwrap();
+    let rest = library.mesh("ring", 0.5).unwrap();
+    let mut calls = 0;
+    let posed = library
+        .pose("ring", 0.5, |bone, at, vertices| {
+            assert_eq!(bone, "tip");
+            assert_eq!(at, Vec3::Y);
+            assert_eq!(vertices.len(), rest.vertices.len() / 2);
+            for v in vertices {
+                v.position[0] += 1.;
+            }
+            calls += 1;
+        })
+        .unwrap();
+    assert_eq!(calls, 1);
+    let unchanged = library.mesh("ring", 0.5).unwrap();
+    for (i, v) in posed.iter().enumerate() {
+        let p = rest.vertices[i].position;
+        assert_eq!(p, unchanged.vertices[i].position);
+        assert_eq!(
+            v.position[0],
+            p[0] + if i < posed.len() / 2 { 1. } else { 0. }
+        );
+    }
+}

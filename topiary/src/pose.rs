@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use super::{Mat4, Mesh, Node, Vec3, rotation};
+use super::{Mat4, Node, Vec3, Vertex, rotation};
 use serde::Deserialize;
 use std::ops::Range;
 
@@ -16,11 +16,18 @@ pub(super) struct Motion {
 }
 
 #[derive(Debug)]
-pub(super) struct Joint {
-    motion: Motion,
-    span: Range<usize>,
-    pivot: Mat4,
-    inverse: Mat4,
+pub(super) enum Joint {
+    Swing {
+        motion: Motion,
+        span: Range<usize>,
+        pivot: Mat4,
+        inverse: Mat4,
+    },
+    Bone {
+        name: String,
+        span: Range<usize>,
+        pivot: Vec3,
+    },
 }
 
 impl Joint {
@@ -35,7 +42,7 @@ impl Joint {
         {
             return Err("invalid animation or pivot".into());
         }
-        Ok(Self {
+        Ok(Self::Swing {
             motion,
             span,
             pivot,
@@ -43,14 +50,29 @@ impl Joint {
         })
     }
 
-    pub fn pose(&self, mesh: &mut Mesh, time: f32) {
-        let motion = self.motion;
+    pub fn pose(
+        &self,
+        vertices: &mut [Vertex],
+        time: f32,
+        bend: &mut impl FnMut(&str, Vec3, &mut [Vertex]),
+    ) {
+        let (motion, span, pivot, inverse) = match self {
+            Self::Bone { name, span, pivot } => {
+                return bend(name, *pivot, &mut vertices[span.clone()]);
+            }
+            Self::Swing {
+                motion,
+                span,
+                pivot,
+                inverse,
+            } => (*motion, span, *pivot, *inverse),
+        };
         let t = (time / motion.period + motion.phase).rem_euclid(1.);
         let angle = Vec3::from(motion.spin) * t
             + Vec3::from(motion.wave) * (std::f32::consts::TAU * t).sin();
-        let delta = self.pivot * Mat4::from_quat(rotation(angle)) * self.inverse;
+        let delta = pivot * Mat4::from_quat(rotation(angle)) * inverse;
         let normals = delta.inverse().transpose();
-        for v in &mut mesh.vertices[self.span.clone()] {
+        for v in &mut vertices[span.clone()] {
             v.position = delta.transform_point3(v.position.into()).into();
             v.normal = normals
                 .transform_vector3(v.normal.into())

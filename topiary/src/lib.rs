@@ -67,6 +67,7 @@ struct Node {
     paint: Option<String>,
     repeat: Option<Repeat>,
     motion: Option<Motion>,
+    bone: Option<String>,
     #[serde(default)]
     glow: f32,
 }
@@ -162,11 +163,26 @@ impl Library {
     }
     pub fn mesh(&self, name: &str, time: f32) -> Option<Mesh> {
         let model = self.0.get(name)?;
-        let mut mesh = model.mesh.clone();
+        Some(Mesh {
+            indices: model.mesh.indices.clone(),
+            vertices: self.pose(name, time, |_, _, _| {})?,
+        })
+    }
+
+    /// Pose a single instance, visiting named bones in child-to-parent order.
+    /// Pivots and vertex positions are in metres in the model's rest space.
+    pub fn pose(
+        &self,
+        name: &str,
+        time: f32,
+        mut bend: impl FnMut(&str, Vec3, &mut [Vertex]),
+    ) -> Option<Vec<Vertex>> {
+        let model = self.0.get(name)?;
+        let mut vertices = model.mesh.vertices.clone();
         for joint in &model.joints {
-            joint.pose(&mut mesh, time);
+            joint.pose(&mut vertices, time, &mut bend);
         }
-        Some(mesh)
+        Some(vertices)
     }
 }
 
@@ -216,6 +232,16 @@ impl Workshop {
                         start..model.mesh.vertices.len(),
                         child.base,
                     )?);
+                }
+                if let Some(bone) = &node.bone {
+                    if bone.is_empty() {
+                        return Err(format!("{item}: missing bone name"));
+                    }
+                    model.joints.push(Joint::Bone {
+                        name: bone.clone(),
+                        span: start..model.mesh.vertices.len(),
+                        pivot: child.base.transform_point3(Vec3::ZERO),
+                    });
                 }
             }
         }

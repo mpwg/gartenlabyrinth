@@ -31,3 +31,5 @@ Ein Profil besteht aus `sides` Segmenten pro Ring und einer Folge `rings`. Die f
 Eine `motion` bewegt den Knoten samt allen Kindern um seinen lokalen Ursprung. `period` ist die Dauer in Sekunden. `phase` verschiebt den Start um einen Anteil des Zyklus. `wave` bestimmt den maximalen Ausschlag der sinusförmigen Drehung in Grad und `spin` die gleichförmige Drehung pro Zyklus. Für eine nahtlose Dauerdrehung ganze Umdrehungen angeben.
 
 Der Test `cargo +stable test --offline -p topiary` prüft unter anderem die geladenen Modelle, Dreiecksbudgets, Animationen und ungültige Verweise. Mit `-- --nocapture` gibt er auch Größen und Dreieckszahlen aus.
+
+Mit `bone` erhält ein Teil einen Namen für die individuelle Bewegung einer Figur. `Library::pose` liefert die bewegten Vertices bei unveränderter Indexfolge. Die übergebene Funktion erhält den Namen, den Gelenkpunkt in Modellkoordinaten und den Ausschnitt des Vertexpuffers. Sie läuft nach der eigenen `motion` und vor den Bewegungen der Eltern. So kann etwa das Auge blinzeln und anschließend der Kopf das ganze Auge drehen. `Library::mesh` führt nur die zeitgesteuerten Bewegungen aus.
