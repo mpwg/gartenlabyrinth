@@ -22,6 +22,8 @@ use winit::{
     keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
     window::{CursorGrabMode, Fullscreen, Window, WindowId},
 };
+#[cfg(target_os = "macos")]
+mod mac;
 
 #[cfg(not(target_os = "android"))]
 pub fn run() -> Result<(), String> {
@@ -98,6 +100,10 @@ struct App<R> {
 
 // Window-bound resources are discarded together on Android's TerminateWindow.
 struct Screen {
+    #[cfg(target_os = "macos")]
+    mac: Option<mac::Mac>,
+    #[cfg(target_os = "macos")]
+    benchmark: Option<mac::Benchmark>,
     display: Display,
     window: Arc<Window>,
     audio: Option<Audio>,
@@ -108,6 +114,7 @@ struct Screen {
     refresh: Option<u32>,
     last: Instant,
     next: Instant,
+    first: bool,
     retry: bool,
 }
 
@@ -116,13 +123,34 @@ impl Screen {
         self.focused && !self.occluded && !self.size.contains(&0)
     }
 
+    fn animating(&self) -> bool {
+        // A visible, automated playback has no keyboard or pointer input.
+        // The normal game still pauses when the user changes applications.
+        #[cfg(target_os = "macos")]
+        if self.benchmark.is_some() {
+            return !self.occluded && !self.size.contains(&0);
+        }
+        self.active()
+    }
+
     fn reset_time(&mut self) {
+        #[cfg(target_os = "macos")]
+        if let Some(mac) = &mut self.mac {
+            mac.reset();
+        }
+        self.first = true;
         self.last = Instant::now();
         self.next = self.last;
     }
 
     fn feedback(&mut self, s: &mut Session) {
-        let capture = self.active() && !cfg!(target_os = "android") && s.page == Page::Play;
+        let capture = self.animating() && !cfg!(target_os = "android") && s.page == Page::Play;
+        #[cfg(target_os = "macos")]
+        if let Some(mac) = &mut self.mac {
+            mac.active(capture);
+        }
+        #[cfg(target_os = "macos")]
+        let capture = capture && self.benchmark.is_none();
         if capture != self.captured {
             let mode = if capture {
                 CursorGrabMode::Locked
@@ -147,6 +175,27 @@ impl Screen {
             .window
             .current_monitor()
             .and_then(|m| m.refresh_rate_millihertz());
+        #[cfg(target_os = "macos")]
+        if let Some(mac) = &mut self.mac {
+            mac.scale(self.window.scale_factor());
+            mac.monitor(self.refresh);
+        }
+    }
+
+    fn fps(&self) -> u32 {
+        #[cfg(target_os = "macos")]
+        if let Some(mac) = &self.mac {
+            return mac.target();
+        }
+        self.display.fps()
+    }
+
+    fn wake(&self) -> Instant {
+        #[cfg(target_os = "macos")]
+        if let Some(mac) = &self.mac {
+            return mac.wake(self.next);
+        }
+        self.next
     }
 }
 
@@ -182,6 +231,8 @@ impl<R: Fn(&str) -> Result<Vec<u8>, String>> App<R> {
             .with_inner_size(logical(l.design))
             .with_min_inner_size(logical(l.minimum));
         let window = Arc::new(events.create_window(attrs).map_err(|e| e.to_string())?);
+        #[cfg(target_os = "macos")]
+        let mac = mac::Mac::install(&window);
         let display = Display::new(window.clone(), &self.read)?;
         self.session.duration = display.duration();
         let audio = Audio::new()
@@ -189,6 +240,10 @@ impl<R: Fn(&str) -> Result<Vec<u8>, String>> App<R> {
             .ok();
         let now = Instant::now();
         let mut screen = Screen {
+            #[cfg(target_os = "macos")]
+            mac,
+            #[cfg(target_os = "macos")]
+            benchmark: mac::Benchmark::start(&mut self.session, &mut self.saves)?,
             size: window.inner_size().into(),
             focused: window.has_focus(),
             occluded: false,
@@ -196,6 +251,7 @@ impl<R: Fn(&str) -> Result<Vec<u8>, String>> App<R> {
             refresh: None,
             last: now,
             next: now,
+            first: true,
             retry: false,
             window,
             display,
@@ -319,12 +375,50 @@ impl<R: Fn(&str) -> Result<Vec<u8>, String>> App<R> {
         }
         let now = Instant::now();
         let s = &mut self.session;
-        if screen.focused {
-            s.tick((now - screen.last).as_secs_f64());
+        let elapsed = (now - screen.last).as_secs_f64();
+        #[cfg(target_os = "macos")]
+        let (dt, mode) = if let Some(mac) = &mut screen.mac {
+            // Includes in-place changes of the selected display mode that
+            // produce no move, resize or scale-factor event.
+            mac.monitor(screen.refresh);
+            mac.timing(elapsed)
+        } else {
+            (elapsed, Default::default())
+        };
+        #[cfg(not(target_os = "macos"))]
+        let dt = elapsed;
+        let fps = screen.fps();
+        s.frame_budget_ms = 1000. / fps as f32;
+        s.frame_interval_ms = if screen.first {
+            0.
+        } else {
+            elapsed as f32 * 1000.
+        };
+        screen.first = false;
+        #[cfg(target_os = "macos")]
+        if screen.animating()
+            && let Some(bench) = &mut screen.benchmark
+        {
+            bench.drive(s, &screen.window, screen.mac.as_ref());
+        }
+        if screen.animating() {
+            s.tick(dt);
         }
         screen.last = now;
-        screen.next = deadline(screen.next, now, screen.display.fps());
+        screen.next = deadline(screen.next, now, fps);
         screen.feedback(s);
+        #[cfg(target_os = "macos")]
+        if let Some(mac) = &screen.mac {
+            let mode = crate::metrics::DisplayMode {
+                focused: screen.focused,
+                ..mode
+            };
+            let slot = s
+                .render_game()
+                .filter(|_| s.page == Page::Play)
+                .map(|(g, _, surge)| self.metrics.visible.begin(mode, surge > 0., g.elapsed));
+            mac.measure(slot);
+        }
         let overlay = screen
             .display
             .draw(s, self.input.mouse, cfg!(target_os = "android"))?;
@@ -412,7 +506,14 @@ impl<R: Fn(&str) -> Result<Vec<u8>, String>> ApplicationHandler for App<R> {
                     }
                 }
                 screen.monitor();
-                if screen.active() {
+                #[cfg(target_os = "macos")]
+                if screen.benchmark.is_some() {
+                    eprintln!(
+                        "Bildschirmtest {:?}, Fokus {}, verdeckt {}",
+                        screen.size, screen.focused, screen.occluded
+                    );
+                }
+                if screen.animating() {
                     screen.reset_time();
                     screen.feedback(&mut self.session);
                     screen.window.request_redraw();
@@ -441,11 +542,19 @@ impl<R: Fn(&str) -> Result<Vec<u8>, String>> ApplicationHandler for App<R> {
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         events.set_control_flow(ControlFlow::Wait);
         let Some(screen) = &self.screen else { return };
-        if !screen.active() {
+        #[cfg(target_os = "macos")]
+        if let Some(bench) = &screen.benchmark {
+            if Instant::now() >= bench.end {
+                events.exit();
+                return;
+            }
+            events.set_control_flow(ControlFlow::WaitUntil(bench.end));
+        }
+        if !screen.animating() {
             return;
         }
         let wake = if self.session.page == Page::Play || screen.retry {
-            screen.next
+            screen.wake()
         } else if self.session.message_time > 0. {
             screen.last + Duration::from_secs_f32(self.session.message_time)
         } else {

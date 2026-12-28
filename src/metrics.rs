@@ -12,7 +12,7 @@ const WINDOW: usize = 45;
 
 struct Sample {
     interval: Duration,
-    ends_full_window: bool,
+    streak: usize,
 }
 
 #[derive(Default)]
@@ -23,10 +23,7 @@ impl Series {
         if self.0.len() == CAPACITY {
             self.0.pop_front();
         }
-        self.0.push_back(Sample {
-            interval,
-            ends_full_window: streak >= WINDOW,
-        });
+        self.0.push_back(Sample { interval, streak });
     }
 
     fn slowest_window(&self) -> Option<f64> {
@@ -38,11 +35,35 @@ impl Series {
                 rolling -= self.0[i - WINDOW].interval;
             }
             // A window needs 45 retained samples from a single uninterrupted run.
-            if i + 1 >= WINDOW && sample.ends_full_window {
+            if i + 1 >= WINDOW && sample.streak >= WINDOW {
                 longest = longest.max(rolling);
             }
         }
         (!longest.is_zero()).then(|| WINDOW as f64 / longest.as_secs_f64())
+    }
+
+    // Count frames in the second immediately before each presentation.
+    // A long stall counts even when there were no callbacks during it.
+    fn slowest_second(&self) -> Option<usize> {
+        let mut worst = None;
+        let mut times = VecDeque::new();
+        let mut time = Duration::ZERO;
+        for sample in &self.0 {
+            if sample.streak == 1 {
+                times.clear();
+                time = Duration::ZERO;
+            }
+            times.push_back(time);
+            time += sample.interval;
+            if time >= Duration::from_secs(1) {
+                let start = time - Duration::from_secs(1);
+                while times.front().is_some_and(|&t| t < start) {
+                    times.pop_front();
+                }
+                worst = Some(times.len().min(worst.unwrap_or(usize::MAX)));
+            }
+        }
+        worst
     }
 
     fn report(&self) -> Value {
@@ -50,11 +71,16 @@ impl Series {
         let mut sorted: Vec<_> = self.0.iter().map(|sample| sample.interval).collect();
         let elapsed: Duration = sorted.iter().sum();
         sorted.sort_unstable();
-        let p95 = (n > 0).then(|| sorted[(n * 95).div_ceil(100) - 1].as_secs_f64() * 1000.0);
+        let percentile =
+            |p: usize| (n > 0).then(|| sorted[(n * p).div_ceil(100) - 1].as_secs_f64() * 1000.0);
         json!({
             "intervals": n,
             "fps": (!elapsed.is_zero()).then(|| n as f64 / elapsed.as_secs_f64()),
-            "p95_ms": p95,
+            "p95_ms": percentile(95),
+            "p99_ms": percentile(99),
+            "max_ms": percentile(100),
+            "over_33_ms": sorted.iter().filter(|&&t| t > Duration::from_millis(33)).count(),
+            "min_frames_in_1s": self.slowest_second(),
             "slowest_45_fps": self.slowest_window(),
         })
     }
@@ -71,6 +97,8 @@ pub struct Metrics {
     streak: usize,
     play: Series,
     surge: Series,
+    #[cfg(target_os = "macos")]
+    pub visible: Visible,
 }
 
 impl Metrics {
@@ -85,6 +113,8 @@ impl Metrics {
             streak: 0,
             play: Series::default(),
             surge: Series::default(),
+            #[cfg(target_os = "macos")]
+            visible: Visible::default(),
         }
     }
 
@@ -99,6 +129,8 @@ impl Metrics {
     /// Also call on suspension when there is no non-playing frame to mark the gap.
     pub fn interrupt(&mut self) {
         self.previous = None;
+        #[cfg(target_os = "macos")]
+        self.visible.interrupt();
     }
 
     fn present_at(
@@ -135,8 +167,13 @@ impl Metrics {
     }
 
     pub fn report(&self) -> String {
+        #[cfg(target_os = "macos")]
+        let visible = self.visible.report();
+        #[cfg(not(target_os = "macos"))]
+        let visible = Value::Null;
         json!({
             "source": "cpu_present",
+            "visible": visible,
             "first_frame_ms": self.first_frame.map(|t| t.as_millis()),
             "first_input_ms": self.first_input.map(|t| t.as_millis()),
             "display_millihertz": self.display_millihertz,
@@ -145,6 +182,150 @@ impl Metrics {
             "surge": self.surge.report(),
         })
         .to_string()
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub use presentation::{DisplayMode, Receipt, Visible};
+
+#[cfg(target_os = "macos")]
+mod presentation {
+    use super::*;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    };
+
+    #[derive(Clone, Copy, Default, PartialEq, Eq)]
+    pub struct DisplayMode {
+        pub max_hz: u32,
+        pub variable: bool,
+        pub fullscreen: bool,
+        pub linked: bool,
+        pub focused: bool,
+    }
+
+    // The Metal completion block may run on another thread, out of order or
+    // after the window is gone. It owns only its individual timestamp slot.
+    #[derive(Clone)]
+    pub struct Receipt(Arc<AtomicU64>);
+
+    impl Receipt {
+        pub fn finish(&self, seconds: f64) {
+            self.0.store(seconds.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    struct Frame {
+        run: u64,
+        mode: DisplayMode,
+        surge: bool,
+        animation_time: f32,
+        receipt: Receipt,
+    }
+
+    #[derive(Default)]
+    pub struct Visible {
+        frames: VecDeque<Frame>,
+        run: u64,
+    }
+
+    impl Visible {
+        pub fn interrupt(&mut self) {
+            self.run += 1;
+        }
+
+        pub fn begin(&mut self, mode: DisplayMode, surge: bool, animation_time: f32) -> Receipt {
+            if self.frames.len() == CAPACITY {
+                self.frames.pop_front();
+            }
+            let receipt = Receipt(Arc::new(AtomicU64::new(f64::NAN.to_bits())));
+            self.frames.push_back(Frame {
+                run: self.run,
+                mode,
+                surge,
+                animation_time,
+                receipt: receipt.clone(),
+            });
+            receipt
+        }
+
+        pub fn report(&self) -> Value {
+            let mut all = Series::default();
+            let mut phases = [Series::default(), Series::default()];
+            let mut transitions = Series::default();
+            let mut switches = Series::default();
+            let mut hitches = Vec::new();
+            let mut previous: Option<(&Frame, f64)> = None;
+            let (mut streak, mut phase_streak) = (0, 0);
+            let (mut dropped, mut pending, mut repeated, mut shown, mut linked) = (0, 0, 0, 0, 0);
+            let mut focused = 0;
+            for frame in &self.frames {
+                let t = f64::from_bits(frame.receipt.0.load(Ordering::Relaxed));
+                if !t.is_finite() {
+                    pending += 1;
+                    continue;
+                }
+                if t <= 0. {
+                    dropped += 1;
+                    continue;
+                }
+                shown += 1;
+                linked += usize::from(frame.mode.linked);
+                focused += usize::from(frame.mode.focused);
+                if let Some((before, stamp)) = previous
+                    && before.run == frame.run
+                    && t > stamp
+                {
+                    let delta = Duration::from_secs_f64(t - stamp);
+                    streak += 1;
+                    all.push(delta, streak);
+                    if delta > Duration::from_millis(33) && hitches.len() < 32 {
+                        hitches.push(json!({
+                            "game_seconds": frame.animation_time,
+                            "interval_ms": delta.as_secs_f64() * 1000.,
+                            "surge": frame.surge,
+                        }));
+                    }
+                    if before.mode.max_hz != frame.mode.max_hz
+                        || before.mode.fullscreen != frame.mode.fullscreen
+                        || before.mode.variable != frame.mode.variable
+                    {
+                        switches.push(delta, 1);
+                    }
+                    if before.animation_time == frame.animation_time {
+                        repeated += 1;
+                    }
+                    if before.surge == frame.surge {
+                        phase_streak += 1;
+                        phases[usize::from(frame.surge)].push(delta, phase_streak);
+                    } else {
+                        phase_streak = 0;
+                        transitions.push(delta, 1);
+                    }
+                } else {
+                    streak = 0;
+                    phase_streak = 0;
+                }
+                previous = Some((frame, t));
+            }
+            let mode = self
+                .frames
+                .back()
+                .map(|frame| frame.mode)
+                .unwrap_or_default();
+            json!({
+                "source": "MTLDrawable.presentedTime",
+                "display_max_hz": mode.max_hz, "variable_refresh_supported": mode.variable,
+                "fullscreen": mode.fullscreen, "display_link_frames": linked,
+                "focused_frames": focused,
+                "shown": shown, "dropped": dropped, "pending": pending,
+                "repeated_animation_times": repeated,
+                "first_32_over_33_ms": hitches,
+                "all": all.report(), "play": phases[0].report(), "surge": phases[1].report(),
+                "surge_transitions": transitions.report(), "display_changes": switches.report()
+            })
+        }
     }
 }
 
@@ -254,5 +435,56 @@ mod tests {
             assert_eq!(data["play"]["fps"], 100.0, "{interruption}");
             assert!(data["play"]["slowest_45_fps"].is_null(), "{interruption}");
         }
+    }
+
+    #[test]
+    fn rolling_second_counts_stalls_and_ignores_pauses() {
+        let mut series = Series::default();
+        for i in 1..=100 {
+            series.push(Duration::from_millis(10), i);
+        }
+        assert_eq!(series.slowest_second(), Some(100));
+        series.push(Duration::from_millis(60), 101);
+        assert_eq!(series.slowest_second(), Some(95));
+        series.push(Duration::from_millis(900), 1);
+        assert_eq!(series.slowest_second(), Some(95));
+        series.push(Duration::from_millis(1100), 2);
+        assert_eq!(series.slowest_second(), Some(0));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn metal_callbacks_preserve_order_and_count_missed_and_transition_frames() {
+        let mut v = Visible::default();
+        let mut mode = DisplayMode {
+            max_hz: 120,
+            variable: true,
+            linked: true,
+            fullscreen: false,
+            focused: true,
+        };
+        let a = v.begin(mode, false, 1.);
+        let b = v.begin(mode, false, 1.);
+        v.begin(mode, false, 1.01).finish(0.);
+        mode.max_hz = 60;
+        v.begin(mode, true, 1.04).finish(10.050);
+        b.finish(10.010);
+        a.finish(10.);
+        v.interrupt();
+        v.begin(mode, true, 1.05).finish(500.);
+        let pending = v.begin(mode, true, 1.06);
+        let data = v.report();
+        assert_eq!(data["shown"], 4);
+        assert_eq!(data["dropped"], 1);
+        assert_eq!(data["pending"], 1);
+        assert_eq!(data["repeated_animation_times"], 1);
+        assert_eq!(data["all"]["intervals"], 2);
+        assert_eq!(data["all"]["over_33_ms"], 1);
+        assert_eq!(data["play"]["fps"], 100.0);
+        assert_eq!(data["surge_transitions"]["p99_ms"], 40.);
+        assert_eq!(data["display_changes"]["intervals"], 1);
+        assert_eq!(data["display_max_hz"], 60);
+        drop(v);
+        pending.finish(500.010);
     }
 }

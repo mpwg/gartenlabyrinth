@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::controls::{Layout, Motion};
 use garden::{Config, Game, Slot, Store};
+mod blend;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
     Home,
@@ -51,6 +52,11 @@ pub struct Session {
     pub duration: f32,
     pub stride: f32,
     pub surge: f32,
+    /// Expected display period and measured interval between render starts.
+    /// The latter is zero for the first frame after a clock reset.
+    pub frame_budget_ms: f32,
+    pub frame_interval_ms: f32,
+    visual: Option<blend::Visual>,
     pub sound: bool,
     pub cue: Cue,
     pending: Option<u32>,
@@ -75,6 +81,9 @@ impl Session {
             duration: 0.,
             stride: 0.,
             surge: 0.,
+            frame_budget_ms: 1000. / 60.,
+            frame_interval_ms: 0.,
+            visual: None,
             sound: true,
             cue: Cue::Quiet,
             pending: None,
@@ -158,6 +167,7 @@ impl Session {
         Ok(())
     }
     pub fn clear(&mut self) {
+        self.visual = None;
         self.controls = Motion::default();
         self.pending = None;
         self.clock = 0.;
@@ -180,9 +190,39 @@ impl Session {
         }
         const H: f64 = 1. / 60.;
         self.clock += dt.clamp(0., 0.12);
+        // Keep the fixed simulation authoritative. Only the last two steps are
+        // needed, even if a slow frame has to consume several ticks.
+        let interpolate = self.frame_budget_ms < 1000. / 60.;
+        if !interpolate {
+            self.visual = None;
+        }
         while self.clock + 1e-10 >= H && self.page == Page::Play {
             self.clock -= H;
-            self.advance(H as f32)
+            let sample = interpolate && self.clock + 1e-10 < H && self.pending.is_none();
+            self.visual = if sample {
+                self.game
+                    .as_ref()
+                    .map(|g| blend::Visual::new(g, self.stride, self.surge))
+            } else {
+                None
+            };
+            self.advance(H as f32);
+        }
+        if let (Some(visual), Some(game)) = (&mut self.visual, &self.game) {
+            if visual.game.changes != game.changes {
+                // A new maze changes collision and bank geometry immediately.
+                self.visual = None;
+            } else {
+                let alpha = (self.clock / H).clamp(0., 1.) as f32;
+                visual.sample(game, self.stride, self.surge, alpha);
+            }
+        }
+    }
+    pub fn render_game(&self) -> Option<(&Game, f32, f32)> {
+        if let Some(v) = &self.visual {
+            Some((&v.game, v.stride, v.surge))
+        } else {
+            Some((self.game.as_ref()?, self.stride, self.surge))
         }
     }
     fn advance(&mut self, h: f32) {
@@ -343,17 +383,110 @@ mod tests {
     fn motion_is_frame_rate_independent() {
         let mut a = playing();
         let mut b = playing();
+        let mut c = playing();
         b.game = a.game.clone();
-        for (s, hz) in [(&mut a, 30), (&mut b, 45)] {
+        c.game = a.game.clone();
+        for (s, hz) in [(&mut a, 30), (&mut b, 45), (&mut c, 120)] {
+            s.frame_budget_ms = 1000. / hz as f32;
             s.keys[0] = true;
             for _ in 0..hz {
                 s.tick(1. / hz as f64)
             }
         }
+        assert_eq!(
+            serde_json::to_vec(&a.game).unwrap(),
+            serde_json::to_vec(&c.game).unwrap()
+        );
         let (a, b) = (a.game.unwrap(), b.game.unwrap());
         assert_eq!(a.elapsed, b.elapsed);
         assert_eq!(a.z, b.z);
         assert!((a.elapsed - 1.).abs() < 0.001)
+    }
+    #[test]
+    fn camera_and_time_have_real_half_frames_without_mutating_the_save() {
+        let mut p = playing();
+        p.frame_budget_ms = 1000. / 120.;
+        let g = p.game.as_mut().unwrap();
+        g.yaw = std::f32::consts::TAU - 0.01;
+        let z = g.z;
+        p.controls.turn = 0.02;
+        p.keys[0] = true;
+        p.surge = 1.;
+        p.tick(1. / 60.);
+        let state = serde_json::to_vec(&p.game).unwrap();
+        p.tick(1. / 120.);
+        let (between, stride, surge) = p.render_game().unwrap();
+        assert!(between.yaw.sin().abs() < 0.00001);
+        assert!((between.elapsed - 1. / 120.).abs() < 0.00001);
+        let current = p.game.as_ref().unwrap();
+        assert!(between.z < z && between.z > current.z);
+        assert!((stride * 2. - p.stride).abs() < 0.00001);
+        assert!(surge > p.surge && surge < 1.);
+        assert_eq!(serde_json::to_vec(&p.game).unwrap(), state);
+        p.action(Action::Back);
+        assert_eq!(p.render_game().unwrap().0.z, p.game.as_ref().unwrap().z);
+    }
+
+    #[test]
+    fn the_fox_turns_and_plants_its_feet_at_intermediate_positions() {
+        let mut p = session();
+        p.game = Some(Game::new(&p.config, 1, 2).unwrap());
+        p.page = Page::Play;
+        p.frame_budget_ms = 1000. / 120.;
+        let fox = |g: &Game| {
+            let i = g.items.iter().find(|i| i.kind == "fox").unwrap();
+            (i.x, i.z, i.yaw, i.travel().unwrap().progress)
+        };
+        let mut steps = 0;
+        let mut turns = 0;
+        let mut landings = 0;
+        p.tick(1. / 120.);
+        for _ in 0..360 {
+            let (x, z, yaw, progress) = fox(p.game.as_ref().unwrap());
+            p.tick(1. / 120.);
+            let (nx, nz, nyaw, end) = fox(p.game.as_ref().unwrap());
+            p.tick(1. / 120.);
+            let (mx, mz, myaw, middle) = fox(p.render_game().unwrap().0);
+            assert!((mx - (x + nx) / 2.).abs() < 0.00001);
+            assert!((mz - (z + nz) / 2.).abs() < 0.00001);
+            if (nyaw - yaw).sin().abs() > 0.0001 {
+                assert!(((myaw - yaw) * 2. - (nyaw - yaw)).sin().abs() < 0.00001);
+                turns += 1;
+            }
+            if x != nx || z != nz {
+                steps += 1;
+                let expected = if end == 0. {
+                    landings += 1;
+                    (progress + 1.) / 2.
+                } else {
+                    (progress + end) / 2.
+                };
+                assert!((middle - expected).abs() < 0.00001);
+            }
+        }
+        assert!(steps > 40 && turns > 0 && landings > 0);
+    }
+
+    #[test]
+    fn a_reconfigured_maze_is_visible_on_the_same_tick_as_collisions() {
+        let mut p = session();
+        let mut world = serde_json::to_value(&p.config).unwrap();
+        world["change_seconds"] = serde_json::json!([1., 1.]);
+        let config = Config::parse(&serde_json::to_vec(&world).unwrap()).unwrap();
+        p.game = Some(Game::new(&config, 0, 7).unwrap());
+        p.page = Page::Play;
+        p.duration = 1.;
+        p.frame_budget_ms = 1000. / 120.;
+        for _ in 0..130 {
+            p.tick(1. / 120.);
+            if p.game.as_ref().unwrap().changes > 0 {
+                assert!(p.visual.is_none());
+                assert_eq!(p.render_game().unwrap().0.changes, 1);
+                assert_eq!(p.render_game().unwrap().2, p.duration);
+                return;
+            }
+        }
+        panic!("no transformation");
     }
 }
 #[test]

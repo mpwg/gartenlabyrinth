@@ -11,7 +11,7 @@ Die individuellen Urhebervermerke gehören zu den jeweils genannten Paketen.
 
 Die Schriftlizenzen stehen in ui/OFL-DMSerifDisplay.txt und ui/OFL-Lato.txt.
 
-1   Paketindex  ·  121 Pakete
+1   Paketindex  ·  122 Pakete
 ────────────────────────────────────────────────────────────────────────
 Paket und Version  |  Plattform  |  Lizenz laut Cargo  |  Textnummern
 
@@ -83,6 +83,7 @@ objc-sys 0.3.5  |  macOS  |  MIT  |  [02]
 objc2 0.5.3  |  macOS  |  MIT  |  [02]
 objc2 0.6.5  |  macOS  |  MIT  |  [02]
 objc2-app-kit 0.2.2  |  macOS  |  MIT  |  [02]
+objc2-app-kit 0.3.2  |  macOS  |  Zlib OR Apache-2.0 OR MIT  |  [01], [02], [03]
 objc2-audio-toolbox 0.3.2  |  macOS  |  Zlib OR Apache-2.0 OR MIT  |  [01], [02], [03]
 objc2-core-audio 0.3.2  |  macOS  |  Zlib OR Apache-2.0 OR MIT  |  [01], [02], [03]
 objc2-core-audio-types 0.3.2  |  macOS  |  Zlib OR Apache-2.0 OR MIT  |  [01], [02], [03]
@@ -323,6 +324,9 @@ objc2 0.6.5  |  Mads Marquart <mads@marquart.dk>
 https://github.com/madsmtm/objc2
 
 objc2-app-kit 0.2.2  |  –
+https://github.com/madsmtm/objc2
+
+objc2-app-kit 0.3.2  |  –
 https://github.com/madsmtm/objc2
 
 objc2-audio-toolbox 0.3.2  |  –
