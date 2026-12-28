@@ -181,7 +181,7 @@ mod tests {
     #[test]
     fn rgb_limit_and_odd_edges() {
         let mut rgb = [0; 5 * 3 * 3];
-        for row in rgb.chunks_exact_mut(15) {
+        for row in rgb.as_chunks_mut::<15>().0 {
             row[12] = 250;
         }
         rgb[2 * 15 + 1] = 150;

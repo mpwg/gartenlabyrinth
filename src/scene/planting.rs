@@ -8,6 +8,8 @@ pub struct Planting {
     pub canopy: [f32; 4],
     pub arch: [f32; 3],
     pub arch_chance: f32,
+    pub entrance_recess: f32,
+    pub relief_range: [i32; 3],
     pub crown_width: f32,
     pub bloom_size: [f32; 2],
     pub animal_scales: BTreeMap<String, f32>,
@@ -30,6 +32,8 @@ impl Planting {
     pub fn valid(&self) -> bool {
         self.hedge_height > 0.
             && self.crown_width > 0.
+            && (0.0..0.5).contains(&self.entrance_recess)
+            && self.relief_range.iter().all(|d| *d > 0)
             && self.tufts.iter().all(|n| (1..=64).contains(n))
             && self.limits.iter().all(|n| *n > 0)
             && self.sprays.iter().all(|s| {
@@ -95,11 +99,14 @@ impl Planting {
                     0.94 + r() * 0.19,
                     b,
                 );
-                if (k + 1) % 5 == 0 {
+                if k % 2 == 0 {
+                    f.put("laurel", foot, 1.12, angle + r() - 0.5, 0.93, b);
+                }
+                if (k + 1) % 3 == 0 {
                     f.put(
-                        "blush",
-                        foot + normal * side * 0.15,
-                        0.32 + r() * 0.18,
+                        "briar",
+                        foot + normal * side * thickness * 0.42,
+                        0.78 + r() * 0.44,
                         angle + r() * 0.6 - 0.3,
                         1.,
                         b,
@@ -108,6 +115,19 @@ impl Planting {
             }
             for k in 0..6 {
                 let base = p + across * radius * side + Vec3::Y * spring * (k as f32 / 6.);
+                let toward = yaw + side * 0.83;
+                let corner = base + (normal - across * side) * thickness * 0.79;
+                f.put("laurel", corner, 0.88 + r() * 0.32, toward, 1., b);
+                if k % 3 == 2 {
+                    f.put(
+                        "briar",
+                        corner + (normal - across * side) * thickness * 0.36,
+                        0.86 + r() * 0.4,
+                        toward,
+                        1.,
+                        b,
+                    );
+                }
                 f.put(
                     "sprig",
                     base + normal * thickness,
@@ -118,14 +138,16 @@ impl Planting {
                 );
             }
         }
-        for _ in 0..75 {
+        for _ in 0..196 {
             let angle = r() * std::f32::consts::PI;
             let drift = Vec3::new(r() - 0.5, r() - 0.5, r() - 0.5);
-            let u = curve(angle) - Vec3::Y * thickness + drift * 0.38 + normal * thickness;
+            let radial = across * angle.cos() + Vec3::Y * angle.sin();
+            let u =
+                curve(angle) - radial * thickness * 1.18 + drift * 0.27 + normal * thickness * 1.36;
             f.put(
                 "spangle",
                 u,
-                0.035 + r().powi(3) * 0.15,
+                0.045 + r().powi(4) * 0.14,
                 r() * TAU,
                 0.7 + r() * 0.3,
                 b,
@@ -157,36 +179,52 @@ impl Edge {
         let face =
             |x: f32, y: f32, inset: f32| pos + side * x + Vec3::Y * y + axis * (cell * 0.5 - inset);
         let height = plant.hedge_height;
+        let relief = distance <= plant.relief_range[profile];
+        // Draw a stable subset of each hedge as the distance or the profile changes.
+        let mut foliage = generator((r() * 16777216.) as u32);
         let count = plant.tufts[profile];
+        let golden = 0.618_034;
+        let phase = foliage();
         for i in 0..count {
-            let along = ((i as f32 + r()) / count as f32 - 0.5) * cell;
-            let point = face(along, height - 0.15 + r() * 0.32, 0.03 + r() * 0.09);
+            let along = ((phase + golden * i as f32).fract() - 0.5) * cell;
+            let point = face(
+                along,
+                height - 0.15 + foliage() * 0.32,
+                0.03 + foliage() * 0.09,
+            );
             f.put(
                 "sprig",
                 point,
-                0.68 + 0.52 * r(),
-                yaw + 1.9 * r() - 0.95,
-                0.89 + r() * 0.24,
+                0.68 + 0.52 * foliage(),
+                yaw + 1.9 * foliage() - 0.95,
+                0.89 + foliage() * 0.24,
                 b,
             );
+            if relief && i % 2 == 0 {
+                f.put(
+                    "laurel",
+                    point - axis * 0.12,
+                    1.24,
+                    yaw + along * 0.44,
+                    1.,
+                    b,
+                );
+            }
         }
         if distance > 4 {
             return;
         }
-        let count = count * if distance <= 2 { 4 } else { 2 };
-        for i in 0..count {
-            let u = (i as f32 + r()) / count as f32;
-            let along = (u - 0.5) * cell;
-            let h = r() * height;
-            let sprig = face(along, h, 0.02 + 0.14 * r());
-            f.put(
-                "sprig",
-                sprig,
-                0.47 + 0.53 * r(),
-                yaw + 1.84 * r() - 0.92,
-                0.7 + r() * 0.32,
-                b,
-            );
+        let mut foliage = generator((r() * 16777216.) as u32);
+        for i in 0..count * if distance <= 2 { 4 } else { 2 } {
+            let along = ((phase + golden * i as f32).fract() - 0.5) * cell;
+            let sprig = face(along, foliage() * height, 0.02 + 0.14 * foliage());
+            let angle = yaw + 1.84 * foliage() - 0.92;
+            let scale = 0.47 + 0.53 * foliage();
+            let tint = 0.7 + foliage() * 0.32;
+            f.put("sprig", sprig, scale, angle, tint, b);
+            if relief && i % 2 == 0 {
+                f.put("laurel", sprig - axis * 0.13, scale * 1.52, angle, tint, b);
+            }
         }
         let x = (r() - 0.5) * cell * 0.62;
         let h = 0.76 + r() * 1.14;
@@ -203,14 +241,29 @@ impl Edge {
                 0.22 + 0.09 * r(),
             );
             let [lo, hi] = plant.bloom_size;
-            f.put(
-                if rose { "blush" } else { "blue" },
-                spot,
-                (lo + (hi - lo) * r()) * if rose { 1. } else { 1.24 },
-                yaw + r() * 1.6 - 0.8,
-                0.9 + r() * 0.22,
-                b,
-            );
+            let scale = lo + (hi - lo) * r();
+            let angle = yaw + r() * 1.6 - 0.8;
+            let tint = 0.9 + r() * 0.22;
+            if relief {
+                f.put("laurel", spot + axis * 0.11, scale * 2.15, angle, 0.96, b);
+                f.put(
+                    if rose { "briar" } else { "lacecap" },
+                    spot - axis * 0.074,
+                    scale * 2.42,
+                    angle,
+                    tint,
+                    b,
+                );
+            } else {
+                f.put(
+                    if rose { "blush" } else { "blue" },
+                    spot,
+                    scale * if rose { 1. } else { 1.24 },
+                    angle,
+                    tint,
+                    b,
+                );
+            }
         }
         for i in 0..5 {
             let x = ((i as f32 + r()) / 5. - 0.5) * cell;
@@ -229,15 +282,20 @@ impl Edge {
             }
             if i == 1 || i == 4 {
                 f.put(
-                    if rose { "blue" } else { "blush" },
+                    match (relief, rose) {
+                        (true, true) => "lacecap",
+                        (true, false) => "briar",
+                        (false, true) => "blue",
+                        (false, false) => "blush",
+                    },
                     foot + Vec3::Y * 0.18 + side * 0.09,
-                    size * 0.69,
+                    size * if relief { 1.51 } else { 0.69 },
                     yaw + r() - 0.5,
                     1.08,
                     b,
                 );
             }
-            if distance < 3 && i % 2 == 0 {
+            if i % 2 == 0 {
                 f.put(
                     "daisies",
                     face(x, 0., 0.43 + r() * 0.22),
@@ -272,9 +330,10 @@ impl Scene {
         cell: [i32; 2],
         profile: usize,
         distance: i32,
-        r: &mut impl FnMut() -> f32,
+        seed: u32,
     ) {
         let [x, z] = cell;
+        let mut r = generator(seed.rotate_left(13));
         let pos = Vec3::new(x as f32 * self.cell, 0., z as f32 * self.cell);
         let b = g.biome(x, z);
         let mut walls = 0;
@@ -292,7 +351,11 @@ impl Scene {
                     profile,
                     distance,
                 }
-                .plant(&self.planting, f, r);
+                .plant(
+                    &self.planting,
+                    f,
+                    &mut generator(seed ^ 0x9e3779b9u32.rotate_left(index as u32 * 7)),
+                );
             }
         }
         f.put("path", pos, self.cell, 0., 1., b + walls * 4);
@@ -309,12 +372,74 @@ impl Scene {
                     .all(|m| matches!(g.tile(x + dx * m, z + dz * m), Tile::Path | Tile::Cut))
                 && walls == if dx == 1 { 12 } else { 3 }
             {
+                let center = if entrance {
+                    pos - Vec3::Z * self.cell * self.planting.entrance_recess
+                } else {
+                    pos
+                };
                 self.planting
-                    .arch(f, pos, if dx == 1 { FRAC_PI_2 } else { 0. }, b, r);
+                    .arch(f, center, if dx == 1 { FRAC_PI_2 } else { 0. }, b, &mut r);
             }
         }
-        if distance < 3 || r() < 0.4 {
+        if r() < 0.4 || distance < 3 {
             f.put("petals", pos, 0.91, r() * TAU, 1., b);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn border(profile: usize, distance: i32) -> Frame {
+        let s = Scene::parse(include_bytes!("../../assets/scene.json")).unwrap();
+        let c = garden::Config::parse(include_bytes!("../../assets/world.json")).unwrap();
+        let g = Game::new(&c, 1, 7).unwrap();
+        let mut f = Frame::default();
+        for biome in 0..2 {
+            let mut k = g.seed as u32;
+            Edge {
+                pos: Vec3::new(g.x, 0., g.z) * s.cell,
+                outward: Vec3::X,
+                cell: s.cell,
+                biome,
+                profile,
+                distance,
+            }
+            .plant(&s.planting, &mut f, &mut || {
+                k += 1;
+                sample(k)
+            });
+        }
+        f
+    }
+    #[test]
+    fn close_borders_have_sculpted_blossoms_and_leaves() {
+        for p in 0..3 {
+            let f = border(p, 1);
+            for name in ["briar", "lacecap", "laurel"] {
+                assert!(f.groups.contains_key(name), "profile {p}: {name} fehlt");
+                for part in &f.groups[name] {
+                    assert!(part.rotation[1] > 0., "{name} faces into hedge");
+                }
+            }
+        }
+    }
+    #[test]
+    fn approaching_a_border_does_not_move_its_ferns_stones_or_lamps() {
+        let near = border(0, 1);
+        for f in [border(1, 1), border(2, 1), border(0, 3)] {
+            for name in ["fern", "mossrock", "garden_lamp"] {
+                let locations = |frame: &Frame| {
+                    frame
+                        .groups
+                        .get(name)
+                        .into_iter()
+                        .flatten()
+                        .map(|v| v.point)
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(locations(&near), locations(&f), "{name}");
+            }
         }
     }
 }

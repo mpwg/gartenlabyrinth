@@ -93,6 +93,12 @@ fn sample(mut key: u32) -> f32 {
     key = key.wrapping_mul(0x846ca68b);
     (key >> 8) as f32 / 16777216.
 }
+fn generator(mut key: u32) -> impl FnMut() -> f32 {
+    move || {
+        key = key.wrapping_add(0x9e3779b9);
+        sample(key)
+    }
+}
 impl Frame {
     fn put(&mut self, model: &str, at: Vec3, size: f32, yaw: f32, tint: f32, biome: usize) {
         let instances = if let Some(batch) = self.groups.get_mut(model) {
@@ -193,11 +199,8 @@ impl Scene {
                     continue;
                 }
                 let b = g.biome(x, z);
-                let mut key = (x as u32 * 397 + z as u32) ^ g.seed as u32;
-                let mut r = || {
-                    key = key.wrapping_add(0x9e3779b9);
-                    sample(key)
-                };
+                let key = (x as u32 * 397 + z as u32) ^ g.seed as u32;
+                let mut r = generator(key);
                 let tint = 0.88 + r() * 0.22;
                 let tile = g.tile(x, z);
                 if g.won && z == 0 && g.items.iter().any(|i| i.kind == "gate" && i.x == x as f32) {
@@ -247,7 +250,7 @@ impl Scene {
                     }
                     continue;
                 }
-                self.borders(&mut f, g, [x, z], profile, distance, &mut r);
+                self.borders(&mut f, g, [x, z], profile, distance, key);
                 if matches!(tile, Tile::Weak | Tile::Cut) {
                     let angle = if open(x - 1, z) && open(x + 1, z) {
                         FRAC_PI_2
@@ -280,7 +283,7 @@ impl Scene {
                             f.put(
                                 &format!("flowers{b}"),
                                 foot,
-                                0.63 + 0.69 * r(),
+                                0.32 + 0.34 * r(),
                                 r() * TAU,
                                 tint,
                                 b,
@@ -289,7 +292,7 @@ impl Scene {
                         f.put(
                             "grass",
                             foot - tangent * 0.23,
-                            0.72 + r() * 0.58,
+                            0.38 + r() * 0.32,
                             r() * TAU,
                             tint,
                             b,

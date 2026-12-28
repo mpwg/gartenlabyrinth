@@ -1,11 +1,11 @@
 {
- "version":1,"unit":"m","cell":3.2,"eye":1.33,"fov":57,"near":0.052,
+ "version":1,"unit":"m","cell":3.2,"eye":1.37,"fov":61,"near":0.052,
  "sun":[-0.42,0.96,-0.65],
  "sky":[[0.29,0.64,0.99],[0.33,0.72,1],[0.34,0.67,0.99],[0.39,0.56,0.98]],
  "haze":[[1,0.96,0.78],[0.92,0.96,1],[1,0.92,0.69],[0.88,0.84,1]],
  "planting":{
    "hedge_height":2.78,"tufts":[7,4,5],"canopy":[4.18,1.26,1.48,6.1],"crown_width":2.95,
-   "arch":[1.50,1.65,0.32],"arch_chance":0.175,"bloom_size":[0.34,0.61],
+   "arch":[1.50,1.65,0.32],"arch_chance":0.175,"entrance_recess":0.465,"relief_range":[3,1,2],"bloom_size":[0.34,0.61],
    "animal_scales":{"fox":1.48,"rabbit":1.48,"bird":1.47,"frog":1.38,"squirrel":1.52,"stag":1.13},
    "limits":[2048,1024,1536],
    "textures":["boxwood","path","botany","canopy"],
