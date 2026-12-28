@@ -46,6 +46,20 @@ fn noise(st:vec2f)->f32{
  let i=floor(st);let f=fract(st);let u=f*f*(3.-2.*f);
  return mix(mix(hash(i),hash(i+vec2f(1.,0.)),u.x),mix(hash(i+vec2f(0.,1.)),hash(i+1.),u.x),u.y);
 }
+// Small leaves on a staggered lattice, projected in world space so they remain
+// attached to the hedge when the eye turns. The mesh supplies the silhouette.
+fn leaves(st:vec2f)->f32{
+ let p=st+vec2f(0.5*floor(st.y),0.);
+ let seed=hash(floor(p));
+ let local=fract(p)-0.5;
+ let side=select(-1.,1.,seed>0.5);
+ let uv=vec2f(local.x+local.y*0.49*side,local.y-local.x*0.49*side);
+ let shape=abs(uv.x)*2.65+uv.y*uv.y*4.3;
+ let leaf=1.-smoothstep(0.76,1.,shape);
+ let vein=1.-smoothstep(0.,0.04,abs(uv.x));
+ let ridge=0.1*smoothstep(-0.02,0.02,uv.x);
+ return leaf*(0.46*seed-0.18+ridge+0.12*vein+uv.y*0.2);
+}
 fn sunlit(p:vec3f,n:vec3f)->f32{
  let pos=c.light*vec4f(p+n*c.blade.w,1.);
  let uv=pos.xy*vec2f(0.5,-0.5)+0.5;
@@ -60,7 +74,9 @@ fn sunlit(p:vec3f,n:vec3f)->f32{
  let n=normalize(o.n);
  let sun=c.sun.xyz;
  let direct=max(0.,dot(n,sun));
- let light=sunlit(o.p,n);
+ let canopy=o.p.xz-o.p.y*sun.xz/sun.y+c.eye.w*0.015;
+ let spot=noise(canopy*2.7)*0.63+noise(canopy*7.)*0.37;
+ let light=sunlit(o.p,n)*(0.59+0.41*smoothstep(0.25,0.56,spot));
  let night=c.haze.w;
  var base=o.tint.rgb;
  let ground=o.tint.w<0.;
@@ -72,14 +88,20 @@ fn sunlit(p:vec3f,n:vec3f)->f32{
   let edge=smoothstep(0.32,0.5,max(abs(o.uv.x),abs(o.uv.y))+patchiness*0.05);
   let grit=mix(noise(p*23.),dust,0.6);
   base=mix(c.dirt.rgb,c.blade.rgb,edge*0.34+0.24*smoothstep(0.56,0.8,patchiness));
-  base*=0.88+0.23*grit+0.09*noise(p*6.);
+  base*=0.915+0.16*grit+0.09*noise(p*6.);
   ao=1.-0.1*edge;
  }else{
   let axes=o.p.xz+o.p.y*vec2f(0.68,0.71);
   ao=0.63+0.37*smoothstep(0.,0.82,o.p.y);
-  if(base.g>base.r){base*=0.9+noise(axes*14.)*0.21;}
+  if(base.g>base.r && o.tint.w==0.){
+   let st=vec2f(o.p.x+o.p.z,o.p.y+(o.p.x-o.p.z)*0.16);
+   let detail=leaves(st*vec2f(6.7,5.4))+leaves(st*vec2f(5.3,4.7)+0.4)*0.7;
+   let fade=1.-smoothstep(5.,12.,r);
+   base*=0.89+noise(axes*14.)*0.19+detail*fade;
+   base+=vec3f(0.05,0.056,0.008)*max(detail,0.)*fade;
+  }
  }
- let diffuse=mix(vec3f(0.71,0.78,0.88),vec3f(0.44,0.56,0.83),night)*(0.85+0.16*n.y);
+ let diffuse=mix(vec3f(0.71,0.78,0.88),vec3f(0.54,0.63,0.91),night)*(0.85+0.16*n.y);
  let key=mix(vec3f(0.56,0.47,0.27),vec3f(0.27,0.26,0.43),night);
  let rim=pow(clamp(1.+dot(n,ray/r),0.,1.),3.)*0.095;
  var col=base*ao*(diffuse+key*direct*light)+rim*light*key;

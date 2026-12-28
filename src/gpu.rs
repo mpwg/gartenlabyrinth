@@ -219,7 +219,9 @@ impl Compositor {
         let info = png.next_frame(&mut pixels).map_err(|e| e.to_string())?;
         let rgba = match info.color_type {
             png::ColorType::Rgb => pixels
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .flat_map(|p| [p[0], p[1], p[2], 255])
                 .collect(),
             png::ColorType::Rgba => pixels,
@@ -742,8 +744,20 @@ mod tests {
             let result = Renderer::render_test(w, h, menu);
             assert!(result.is_ok(), "{:?}", result.as_ref().err());
             let bytes = result.unwrap();
-            assert!(bytes.chunks_exact(4).any(|p| p[1] > p[0] && p[1] > 50));
-            assert!(bytes.chunks_exact(4).any(|p| p[0] > 180 && p[0] > p[2]));
+            assert!(
+                bytes
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|p| p[1] > p[0] && p[1] > 50)
+            );
+            assert!(
+                bytes
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|p| p[0] > 180 && p[0] > p[2])
+            );
             assert_ne!(bytes.as_slice(), previous.as_slice());
             previous = bytes;
         }
