@@ -8,7 +8,7 @@ use super::{
 use std::f32::consts::TAU;
 
 // SplitMix64 keeps the same scene and shuffle order on both platforms.
-fn mix(mut x: u64) -> u64 {
+pub(super) fn mix(mut x: u64) -> u64 {
     x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
     x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
     x ^ (x >> 31)
@@ -209,18 +209,22 @@ impl Game {
             let start = self.x as usize + self.z as usize * w;
             self.tiles[start - w] = Tile::Path;
         } else {
-            for i in self.items.iter().filter(|i| i.motion.is_some()) {
-                let current = i.x.round() as usize + i.z.round() as usize * w;
-                self.tiles[current] = old[current];
-                if let Some(next) = i.motion.and_then(|m| m.to) {
+            let r = self.config.radius;
+            let mut preserve = |cx: f32, cz: f32, target: Option<usize>| {
+                for x in [cx - r, cx + r] {
+                    for z in [cz - r, cz + r] {
+                        let cell = x.round() as usize + z.round() as usize * w;
+                        self.tiles[cell] = old[cell];
+                    }
+                }
+                if let Some(next) = target {
                     self.tiles[next] = old[next];
                 }
-            }
-            let r = self.config.radius;
-            for x in [self.x - r, self.x + r] {
-                for z in [self.z - r, self.z + r] {
-                    let cell = x.round() as usize + z.round() as usize * w;
-                    self.tiles[cell] = old[cell];
+            };
+            preserve(self.x, self.z, None);
+            for i in &self.items {
+                if let Some(motion) = i.motion {
+                    preserve(i.x, i.z, motion.to);
                 }
             }
         }

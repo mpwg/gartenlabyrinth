@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use super::Game;
-use std::path::PathBuf;
+use super::{
+    Game, Tile,
+    config::{ANIMALS, LANDMARKS},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashSet,
+    fs::{self, File},
+    io::{self, Write},
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 pub struct Store(PathBuf);
 
@@ -13,19 +23,6 @@ pub struct Slot {
     pub won: bool,
     pub name: String,
 }
-
-use super::{
-    Tile,
-    config::{ANIMALS, LANDMARKS},
-};
-use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashSet,
-    fs::{self, File},
-    io::{self, Write},
-    path::Path,
-    time::{SystemTime, UNIX_EPOCH},
-};
 
 #[derive(Serialize, Deserialize)]
 struct Snapshot<T> {
@@ -73,7 +70,7 @@ impl Store {
                     elapsed: game.elapsed,
                     key: game.key,
                     won: game.won,
-                    name: format!("Garten {:04}", seed % 10000),
+                    name: format!("Garten {:04}", super::maze::mix(seed) % 10000),
                 },
             ));
         }
@@ -163,6 +160,12 @@ impl Game {
         {
             return Err("Ungültiger Garten oder Standort".into());
         }
+        if self.tiles.iter().enumerate().any(|(idx, tile)| {
+            let (x, z) = (idx % self.width, idx / self.width);
+            (x == 0 || z == 0 || x + 1 == self.width || z + 1 == self.height) && *tile != Tile::Wall
+        }) {
+            return Err("Ungültige Außenhecke".into());
+        }
         if self.items.first().is_none_or(|i| i.kind != "gate")
             || !LANDMARKS.contains(&self.hiding_place.as_str())
         {
@@ -171,10 +174,24 @@ impl Game {
         let mut ids = HashSet::new();
         for i in &self.items {
             let k = i.kind.as_str();
+            let invalid_move = i.motion.and_then(|m| m.to).is_some_and(|to| {
+                self.tiles.get(to).is_none_or(|t| !t.walkable())
+                    || (i.x - (to % self.width) as f32).abs()
+                        + (i.z - (to / self.width) as f32).abs()
+                        > 1.
+            });
             if !ids.insert(i.id)
                 || i.id >= 1 << 31
                 || !i.yaw.is_finite()
+                || invalid_move
+                || ANIMALS.contains(&k) != i.motion.is_some()
+                || i.motion.is_none() && (i.x.fract() != 0. || i.z.fract() != 0.)
                 || !self.tile(i.x.round() as i32, i.z.round() as i32).walkable()
+                || LANDMARKS.contains(&k)
+                    && (i.x < 2.
+                        || i.z < 2.
+                        || i.x >= self.width as f32 - 2.
+                        || i.z >= self.height as f32 - 2.)
                 || !(LANDMARKS.contains(&k)
                     || ANIMALS.contains(&k)
                     || matches!(k, "gate" | "key" | "fuel" | "saw" | "bell" | "mushroom"))
@@ -183,7 +200,21 @@ impl Game {
             }
         }
         let count = |kind: &str| self.items.iter().filter(|i| i.kind == kind).count();
-        let used = self.tiles.iter().filter(|&&t| t == Tile::Cut).count();
+        let mut used = 0;
+        for (index, tile) in self.tiles.iter().enumerate() {
+            if !matches!(tile, Tile::Cut | Tile::Weak) {
+                continue;
+            }
+            let sides = [index - 1, index + 1, index - self.width, index + self.width]
+                .map(|n| self.tiles[n].walkable());
+            if !matches!(
+                sides,
+                [true, true, false, false] | [false, false, true, true]
+            ) {
+                return Err("Ungültiger Heckendurchgang".into());
+            }
+            used += usize::from(*tile == Tile::Cut);
+        }
         if self.won && !self.key
             || self.key as usize + count("key") != 1
             || self.saw as usize + count("saw") != 1

@@ -182,7 +182,7 @@ fn face(g: &mut Game, x: f32, z: f32) {
     let (px, pz) = [(a, b + 1), (a, b - 1), (a - 1, b), (a + 1, b)]
         .into_iter()
         .find(|&(xx, zz)| {
-            matches!(g.tile(xx, zz), Tile::Path|Tile::Cut)
+            matches!(g.tile(xx, zz), Tile::Path | Tile::Cut)
                 && !g.items.iter().any(|i| {
                     i.x as i32 == xx
                         && i.z as i32 == zz
@@ -192,7 +192,7 @@ fn face(g: &mut Game, x: f32, z: f32) {
                         )
                 })
         })
-        .unwrap_or_else(|| panic!("no entrance seed {} size {} at {x},{z}",g.seed,g.size));
+        .unwrap_or_else(|| panic!("no entrance seed {} size {} at {x},{z}", g.seed, g.size));
     g.x = px as f32;
     g.z = pz as f32;
     g.yaw = (x - g.x).atan2(g.z - z);
@@ -583,31 +583,95 @@ fn moving_animals_keep_their_footing_through_a_change_and_save() {
 
 #[test]
 fn rejects_broken_boundaries_or_invalid_destinations_in_saved_gardens() {
-    let dir=TempDir::new("damaged");
-    let store=Store::new(dir.0.clone());
-    let g=game(40,0);
+    let dir = TempDir::new("damaged");
+    let store = Store::new(dir.0.clone());
+    let g = game(40, 0);
     store.save(&g).unwrap();
-    let file=dir.0.join(format!("{}.json",g.seed));
-    let bytes=std::fs::read(&file).unwrap();
-    let mut broken:serde_json::Value=serde_json::from_slice(&bytes).unwrap();
-    let moving=broken["game"]["items"].as_array_mut().unwrap().iter_mut()
-        .find(|it| it["motion"].is_object()).unwrap();
-    moving["motion"]["to"]=g.tiles.len().into();
-    std::fs::write(&file,serde_json::to_vec(&broken).unwrap()).unwrap();
-    assert!(store.load(g.seed).is_err(),"animal walks off the map");
-    let mut broken:serde_json::Value=serde_json::from_slice(&bytes).unwrap();
-    let gate=find(&g,"gate");
-    let edge=gate.x as usize;
-    broken["game"]["tiles"][edge]="Path".into();
-    std::fs::write(&file,serde_json::to_vec(&broken).unwrap()).unwrap();
-    assert!(store.load(g.seed).is_err(),"outer wall missing");
+    let file = dir.0.join(format!("{}.json", g.seed));
+    let bytes = std::fs::read(&file).unwrap();
+    let mut broken: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let moving = broken["game"]["items"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|it| it["motion"].is_object())
+        .unwrap();
+    moving["motion"]["to"] = g.tiles.len().into();
+    std::fs::write(&file, serde_json::to_vec(&broken).unwrap()).unwrap();
+    assert!(store.load(g.seed).is_err(), "animal walks off the map");
+    let mut broken: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let gate = find(&g, "gate");
+    let edge = gate.x as usize;
+    broken["game"]["tiles"][edge] = "Path".into();
+    std::fs::write(&file, serde_json::to_vec(&broken).unwrap()).unwrap();
+    assert!(store.load(g.seed).is_err(), "outer wall missing");
 }
 
 #[test]
 fn slot_labels_distinguish_seeds_with_matching_clock_precision() {
-    let dir=TempDir::new("labels");
-    let store=Store::new(dir.0.clone());
-    for seed in [10_000_000,20_000_000] {store.save(&game(seed,0)).unwrap();}
-    let slots=store.list().unwrap();
-    assert_ne!(slots[0].name,slots[1].name);
+    let dir = TempDir::new("labels");
+    let store = Store::new(dir.0.clone());
+    for seed in [10_000_000, 20_000_000] {
+        store.save(&game(seed, 0)).unwrap();
+    }
+    let slots = store.list().unwrap();
+    assert_ne!(slots[0].name, slots[1].name);
+}
+
+#[test]
+fn no_grabbing_the_key_through_a_diagonal_gap_between_hedges() {
+    for seed in 0..100 {
+        let mut g = game(seed, 0);
+        let key = find(&g, "key");
+        let (x, z) = (key.x as i32, key.z as i32);
+        for nx in [x - 1, x + 1] {
+            for nz in [z - 1, z + 1] {
+                if g.can_stand(nx as f32, nz as f32)
+                    && !g.tile(x, nz).walkable()
+                    && !g.tile(nx, z).walkable()
+                {
+                    g.x = nx as f32;
+                    g.z = nz as f32;
+                    g.yaw = (key.x - g.x).atan2(g.z - key.z);
+                    g.interact(key.id);
+                    assert!(!g.key, "key reached through solid hedges, seed {seed}");
+                    return;
+                }
+            }
+        }
+    }
+    panic!("missing corner case")
+}
+
+#[test]
+fn no_hedge_grows_through_an_animal_mid_step() {
+    for seed in 0..60 {
+        let mut g = game(seed, 0);
+        for _ in 0..6 {
+            g.step(0.1, 0., 0.);
+        }
+        use_item(&mut g, "mushroom");
+        for i in g.items.iter().filter(|i| wildlife(i)) {
+            assert!(
+                g.can_stand(i.x, i.z),
+                "{} in seed {} caught in hedge during transformation",
+                i.kind,
+                seed
+            );
+        }
+    }
+}
+
+#[test]
+fn rejects_a_corrupted_saw_cut_without_two_open_ends() {
+    let dir = TempDir::new("cut");
+    let store = Store::new(dir.0.clone());
+    let mut g = game(42, 0);
+    use_item(&mut g, "saw");
+    assert_eq!(try_cut(&mut g), Tile::Cut);
+    let old = g.tiles.iter().position(|t| *t == Tile::Cut).unwrap();
+    let gate = find(&g, "gate");
+    let broken = gate.z as usize * g.width + gate.x as usize;
+    g.tiles.swap(old, broken);
+    assert!(store.save(&g).is_err());
 }

@@ -74,19 +74,38 @@ impl Game {
         if facing < self.config.view_angle_degrees.to_radians().cos() {
             return None;
         }
-        let samples = (d / self.config.radius).ceil() as usize;
-        for i in 1..samples {
-            let t = i as f32 / samples as f32;
-            let (px, pz) = (self.x + dx * t, self.z + dz * t);
-            if px.round() == x && pz.round() == z {
-                break;
+        // Intersect the sight line with each hedge in its bounding box. A
+        // zero-width gap at the shared corner of two hedges is still blocked.
+        let cells = |a: f32, b: f32| a.min(b).round() as i32..=a.max(b).round() as i32;
+        let interval = |origin: f32, delta: f32, cell: i32| {
+            if delta == 0. {
+                return (0., 1.);
             }
-            if !self.tile(px.round() as i32, pz.round() as i32).walkable()
-                || self.items.iter().any(|item| {
-                    LANDMARKS.contains(&item.kind.as_str())
-                        && (item.x - px).hypot(item.z - pz) < self.config.obstacle_radius
-                })
-            {
+            let offset = cell as f32 - origin;
+            let a = (offset - 0.5) / delta;
+            let b = (offset + 0.5) / delta;
+            (a.min(b), a.max(b))
+        };
+        for cx in cells(self.x, x) {
+            let (enter_x, exit_x) = interval(self.x, dx, cx);
+            for cz in cells(self.z, z) {
+                if (cx as f32, cz as f32) == (x, z) || self.tile(cx, cz).walkable() {
+                    continue;
+                }
+                let (enter_z, exit_z) = interval(self.z, dz, cz);
+                if enter_x.max(enter_z) <= exit_x.min(exit_z) {
+                    return None;
+                }
+            }
+        }
+        for item in self
+            .items
+            .iter()
+            .filter(|i| LANDMARKS.contains(&i.kind.as_str()))
+        {
+            let (ox, oz) = (item.x - self.x, item.z - self.z);
+            let t = ((ox * dx + oz * dz) / (d * d)).clamp(0., 1.);
+            if (ox - t * dx).hypot(oz - t * dz) < self.config.obstacle_radius {
                 return None;
             }
         }
