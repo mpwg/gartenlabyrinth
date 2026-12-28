@@ -57,6 +57,7 @@ pub struct Game {
 }
 
 mod animals;
+pub use animals::Travel;
 mod maze;
 
 mod play;

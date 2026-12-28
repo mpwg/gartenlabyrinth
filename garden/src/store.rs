@@ -224,6 +224,7 @@ impl Game {
                 || i.id >= 1 << 31
                 || !i.yaw.is_finite()
                 || invalid_move
+                || i.motion.is_some_and(|m| !m.valid())
                 || ANIMALS.contains(&k) != i.motion.is_some()
                 || i.motion.is_none() && (i.x.fract() != 0. || i.z.fract() != 0.)
                 || !self.tile(i.x.round() as i32, i.z.round() as i32).walkable()

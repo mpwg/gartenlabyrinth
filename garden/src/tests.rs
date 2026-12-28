@@ -553,6 +553,77 @@ fn a_nearby_animal_guides_along_walkable_paths_to_the_current_goal() {
 }
 
 #[test]
+fn guides_turn_in_place_then_walk_exactly_one_tile_before_resting() {
+    for (dx, dz) in [(0., -1.), (1., 0.), (0., 1.), (-1., 0.)] {
+        let mut g = game(47, 1);
+        let index = g.items.iter().position(wildlife).unwrap();
+        let (x, z) = (0..g.tiles.len())
+            .map(|cell| ((cell % g.width) as f32, (cell / g.width) as f32))
+            .find(|&(x, z)| g.can_stand(x, z) && g.can_stand(x + dx, z + dz))
+            .unwrap();
+        let guide = &mut g.items[index];
+        (guide.x, guide.z) = (x, z);
+        guide.yaw = (-dx).atan2(dz);
+        let end = (x + dx, z + dz);
+        guide.motion.as_mut().unwrap().to = Some(end.0 as usize + end.1 as usize * g.width);
+        let mut turns = vec![];
+        let mut steps = vec![];
+        let mut last = 0.;
+        let dt = 1. / 60.;
+        for _ in 0..120 {
+            g.step(dt, 0., 0.);
+            let i = &g.items[index];
+            let travel = i.travel().unwrap();
+            if travel.turn != 0. {
+                assert_eq!((i.x, i.z), (x, z));
+                assert_eq!(travel.progress, 0.);
+                turns.push(travel.turn.abs());
+                continue;
+            }
+            assert!((i.yaw.sin() - dx).abs() < 0.00001);
+            assert!((-i.yaw.cos() - dz).abs() < 0.00001);
+            let distance = (i.x - x).hypot(i.z - z);
+            assert!(distance > last);
+            steps.push(distance - last);
+            last = distance;
+            if (i.x, i.z) == end {
+                assert_eq!(travel, Travel::default());
+                break;
+            }
+            assert_eq!(travel.progress, distance);
+        }
+        assert_eq!(last, 1.);
+        assert!(turns[0] < 0.5 && turns[turns.len() / 2] == 1.);
+        assert!(steps[0] < 0.5 * steps[steps.len() / 2]);
+        assert!(*steps.last().unwrap() < 0.5 * steps[steps.len() / 2]);
+        assert!((steps.len() as f32 * dt - 1. / g.config.animal_speed).abs() <= dt);
+    }
+}
+
+#[test]
+fn a_saved_turn_resumes_at_the_same_speed_and_older_gardens_start_from_rest() {
+    let mut g = game(1, 0);
+    let index = g.items.iter().position(wildlife).unwrap();
+    assert!(g.items[0].travel().is_none());
+    g.step(1. / 60., 0., 0.);
+    let first = g.items[index].travel().unwrap();
+    assert!(first.turn.abs() > 0.);
+    let mut data = serde_json::to_value(&g).unwrap();
+    let mut restored: Game = serde_json::from_value(data.clone()).unwrap();
+    assert_eq!(restored.items[index].travel(), Some(first));
+    for game in [&mut g, &mut restored] {
+        game.step(1. / 60., 0., 0.);
+    }
+    assert_eq!(restored.items[index].yaw, g.items[index].yaw);
+    data["items"][index]["motion"]
+        .as_object_mut()
+        .unwrap()
+        .remove("turn");
+    let old: Game = serde_json::from_value(data).unwrap();
+    assert_eq!(old.items[index].travel(), Some(Travel::default()));
+}
+
+#[test]
 fn moving_animals_keep_their_footing_through_a_change_and_save() {
     let mut g = game(33, 0);
     for _ in 0..30 {
