@@ -292,6 +292,8 @@ impl Edge {
             1 => false,
             _ => r() < 0.5,
         };
+        let eye = Vec3::from_slice(&f.camera.eye);
+        let wave = (f.camera.sky[3] * TAU * 0.5).sin().max(0.);
         for j in 0..(2 + (r() * 3.) as usize) {
             let t = j as f32;
             let spot = face(
@@ -300,9 +302,13 @@ impl Edge {
                 0.22 + 0.09 * r(),
             );
             let [lo, hi] = plant.bloom_size;
-            let scale = lo + (hi - lo) * r();
-            let angle = yaw + r() * 1.6 - 0.8;
-            let tint = 0.9 + r() * 0.22;
+            // Let a flower turn gently toward the visitor, without changing
+            // the seed stream or the position of its stem between frames.
+            let toward = eye - spot;
+            let near = enchantment::ease((3.6 - toward.length()) / 2.8);
+            let scale = (lo + (hi - lo) * r()) * (1. + 0.14 * near + 0.23 * wave);
+            let angle = yaw + r() * 1.6 - 0.8 - near * toward.dot(side).clamp(-1., 1.) * 0.25;
+            let tint = (0.9 + r() * 0.22) * (1. + 0.08 * near + 0.22 * wave);
             if relief {
                 f.put("laurel", spot + axis * 0.11, scale * 2.15, angle, 0.96, b);
                 f.put(
@@ -395,6 +401,10 @@ impl Scene {
                 clearings.push((Vec3::from(item.point), 0.66_f32.powi(2)));
             }
         }
+        if let Some(bell) = g.items.iter().find(|i| i.kind == "bell") {
+            let bud = Vec3::new(bell.x, 0., bell.z) * self.cell + enchantment::BELL_BUD;
+            clearings.push((bud, 0.63_f32.powi(2)));
+        }
         let mut houses = Vec::new();
         for path in f.groups.get("path").into_iter().flatten() {
             let p = Vec3::from(path.point);
@@ -442,34 +452,7 @@ impl Scene {
             let front = Vec3::new(angle.sin(), 0., -angle.cos());
             clearings.push((center + front * scale * 0.49, (0.49 * scale).powi(2)));
         }
-        for name in [
-            "fern",
-            "mossrock",
-            "sprig",
-            "laurel",
-            "blush",
-            "blue",
-            "briar",
-            "lacecap",
-            "daisies",
-            "garden_lamp",
-            "honeycaps",
-            "grass",
-            "sungrass",
-            "flowers0",
-            "flowers1",
-            "flowers2",
-            "flowers3",
-        ] {
-            if let Some(plants) = f.groups.get_mut(name) {
-                plants.retain(|v| {
-                    v.point[1] > 1.48
-                        || clearings.iter().all(|&(at, radius2)| {
-                            at.distance_squared(Vec3::from(v.point).with_y(0.)) > radius2
-                        })
-                });
-            }
-        }
+        f.clear_verge(&clearings, 1.48);
         for (name, at, scale, yaw, biome) in houses {
             f.put(name, at, scale, yaw, 1., biome);
             f.put("contact", at, 1.93 * scale, yaw, 0.84, biome);
@@ -561,6 +544,41 @@ impl Scene {
         }
         if r() < 0.4 || distance < 3 {
             f.put("petals", pos, 0.91, r() * TAU, 1., b);
+        }
+    }
+}
+
+impl Frame {
+    /// Keep a gap in the foliage from ground level to the tops of the props.
+    pub(super) fn clear_verge(&mut self, clearings: &[(Vec3, f32)], height: f32) {
+        for name in [
+            "fern",
+            "mossrock",
+            "sprig",
+            "laurel",
+            "blush",
+            "blue",
+            "briar",
+            "lacecap",
+            "daisies",
+            "garden_lamp",
+            "honeycaps",
+            "grass",
+            "sungrass",
+            "flowers0",
+            "flowers1",
+            "flowers2",
+            "flowers3",
+            "wisteria",
+        ] {
+            if let Some(plants) = self.groups.get_mut(name) {
+                plants.retain(|v| {
+                    v.point[1] > height
+                        || clearings.iter().all(|&(at, radius2)| {
+                            at.distance_squared(Vec3::from(v.point).with_y(0.)) > radius2
+                        })
+                });
+            }
         }
     }
 }
