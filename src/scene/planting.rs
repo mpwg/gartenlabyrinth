@@ -4,6 +4,7 @@ use super::*;
 #[derive(Deserialize)]
 pub struct Planting {
     pub hedge_height: f32,
+    pub cap_chance: [f32; 4],
     pub tufts: [usize; 3],
     pub canopy: [f32; 4],
     pub arch: [f32; 3],
@@ -32,6 +33,7 @@ impl Planting {
     pub fn valid(&self) -> bool {
         self.hedge_height > 0.
             && self.crown_width > 0.
+            && self.cap_chance.iter().all(|n| (0.0..=1.0).contains(n))
             && (0.0..0.5).contains(&self.entrance_recess)
             && self.relief_range.iter().all(|d| *d > 0)
             && self.tufts.iter().all(|n| (1..=64).contains(n))
@@ -319,6 +321,10 @@ impl Edge {
         }
         if r() < 0.17 && distance <= 3 {
             f.put("garden_lamp", face(x, 0., 0.44), 1., yaw, 1., b);
+        }
+        if distance <= 3 && r() < plant.cap_chance[b] {
+            let at = face(-x, 0., cell * 0.19);
+            f.put("honeycaps", at, 0.87 + r() * 0.43, yaw + r() - 0.5, 1., b);
         }
     }
 }

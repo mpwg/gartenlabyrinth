@@ -2,6 +2,7 @@
 struct Camera {
  vp:mat4x4f, inv:mat4x4f, light:mat4x4f,
  eye:vec4f, sun:vec4f, sky:vec4f, haze:vec4f, dirt:vec4f, blade:vec4f,
+ lamps:array<vec4f,6>,
 }
 @group(0) @binding(0) var<uniform> c: Camera;
 @group(0) @binding(1) var botany: texture_2d<f32>;
@@ -36,6 +37,9 @@ fn vertex(v:In)->Out {
  if (o.kind>=3u && o.kind<=7u) {
     let wind=sin(c.eye.w*1.63+dot(o.p.xz,vec2f(1.3,1.05)))+0.33*sin(o.p.z*3.4+c.eye.w*2.7);
     o.p.x+=wind*(v.p.y+0.51)*v.origin.w*0.027;
+ }else if(o.kind==15u || o.kind==14u){
+    let breeze=sin(c.eye.w*1.63+dot(v.origin.xz,vec2f(1.3,1.05)));
+    o.p.x+=breeze*(v.p.y+0.07)*v.origin.w*0.047;
  }else if(o.kind==10u){
     let axis=normalize(c.eye.xyz-v.origin.xyz);
     let tangent=normalize(cross(vec3f(0.,1.,0.),axis));
@@ -72,7 +76,8 @@ fn plants(kind:u32,uv:vec2f,dx:vec2f,dy:vec2f)->vec4f{
  let st=o.uv-0.5;
  let d=dot(st,st);
  if(o.kind==11u){return vec4f(0.04,0.02,0.005,1.)*exp(-d*19.)*o.tint.r;}
- let flicker=exp(-d*24.)*0.37+exp(-d*420.)*1.5;
+ let core=exp(-d*320.)*1.7;
+ let flicker=exp(-d*22.)*0.38+core;
  return vec4f(vec3f(1.,0.67,0.24)*flicker*o.tint.x,0.);
 }
 fn hash(p:vec2f)->f32{
@@ -136,16 +141,18 @@ fn closest_bank(local:vec2f,mask:u32)->f32{
  let spot=noise(canopy_uv*2.35)*0.57+noise(canopy_uv*6.8)*0.27+noise(canopy_uv*18.)*0.16;
  let dapple=smoothstep(0.37,0.58,spot);
  let visible=sunlit(o.p,n);
- let sunlight=visible*(0.23+0.77*dapple);
+ let sunlight=visible*(0.18+0.82*dapple);
  if(kind==1u){
     let gravel_tex=textureSampleGrad(gravel,fabric,path_uv,gx,gy).rgb;
     let grain=noise(o.p.xz*15.)-0.5;
     let clay=noise(o.p.xz*2.1);
     let border=closest_bank(o.local.xz,o.zone/4u);
     let verge=1.-smoothstep(0.07,0.21,border+0.085*grain+0.087*(clay-0.5));
-    let surface=mix(gravel_tex*vec3f(0.97,0.93,0.94),c.dirt.xyz,0.11);
+    let sand=noise(o.p.xz*172.);
+    let surface=mix(gravel_tex*vec3f(0.98,0.93,0.96),c.dirt.xyz,0.055)*(0.91+0.17*sand);
+    n=normalize(n+vec3f(grain,0.,sand-0.5)*0.28);
     base=mix(surface,c.blade.rgb*(0.73+0.52*clay+0.39*grain),verge);
-    occ=0.49+0.51*smoothstep(0.02,0.23,border);
+    occ=0.44+0.56*smoothstep(0.03,0.26,border);
     spec=0.085+0.095*clay;
     gloss=39.;
  }else if(kind==2u){
@@ -155,8 +162,10 @@ fn closest_bank(local:vec2f,mask:u32)->f32{
     base*=mix(vec3f(1.08,1.04,0.92),vec3f(0.81,1.08,1.37),cool);
     base=mix(base,base.g*vec3f(0.35,0.85,0.99),0.63*mushroom);
     occ=(0.62+0.38*smoothstep(0.,1.3,o.p.y))*(0.92+0.1*noise(o.p.xz*3.+o.p.y));
-    transmission=0.28;
-    spec=0.03;
+    let cuticle=smoothstep(0.19,0.49,tex.g);
+    n=normalize(n+vec3f(cuticle-0.45,0.18,cuticle-0.33)*0.37);
+    transmission=0.34;
+    spec=0.06*cuticle;
  }else if(foliage){
     let tex=plants(kind,o.uv,dx,dy);
     if(tex.a<0.49){discard;}
@@ -197,30 +206,89 @@ fn closest_bank(local:vec2f,mask:u32)->f32{
         let timber=noise(st*vec2f(48.,6.)+4.*noise(st*2.));
         base*=0.84+timber*0.32;
     }else if(kind==13u){
-        base*=0.91+0.18*noise(st*35.);
-        gloss=41.;spec=0.17;
+        let radial=length(o.local.xz);
+        let silk=noise(vec2f(radial*56.,o.local.y*18.));
+        base*=0.84+0.16*silk+0.14*noise(st*35.);
+        gloss=46.;spec=0.24;
+        if(emission>0.6){
+            base=mix(base,vec3f(1.,0.74,0.22),0.38);
+        }
+    }else if(kind==14u || kind==15u){
+        // A fine grain along the petal and a warmer, translucent edge.
+        let leaf=kind==15u || (base.g>base.r && base.g>base.b);
+        n=faceForward(n,-view,n);
+        let local=vec2f(o.local.x+0.58*o.local.z,o.local.y);
+        let veins=noise(vec2f((local.x+0.23*local.y)*370.,local.y*53.));
+        let grain=noise(local*57.)+veins-1.;
+        let rim=pow(1.-saturate(dot(view,n)),2.);
+        base*=1.+grain*0.135;
+        if(leaf){
+            base*=vec3f(0.91,1.08,1.09);
+            base=mix(base,base.g*vec3f(0.27,0.91,1.04),0.57*mushroom);
+            spec=0.24;
+            gloss=37.;
+            transmission=0.62;
+            base+=vec3f(0.15,0.17,0.056)*rim;
+            occ=0.74+0.25*smoothstep(-0.15,0.22,o.local.y);
+        }else{
+            let pink=smoothstep(0.,0.38,base.r-base.b);
+            base=mix(base,vec3f(1.,0.82,0.75),pink*(0.08+0.22*rim));
+            base+=vec3f(0.1,0.065,0.08)*rim;
+            occ=0.77+0.23*smoothstep(-0.04,0.09,o.local.z);
+            transmission=0.7;
+            spec=0.13;
+            gloss=26.;
+        }
     }
  }
  let facing=clamp(dot(sun,n),0.,1.);
  let backlit=max(0.,dot(-n,sun))*transmission;
  let thin=select(0.,0.11,foliage);
- let ambient=mix(vec3f(0.75,0.83,0.95),vec3f(0.84,0.86,1.03),atmosphere);
+ let ambient=mix(vec3f(0.72,0.79,0.94),vec3f(0.72,0.81,1.07),atmosphere);
  let bounce=ambient*(0.94+0.1*n.y)+vec3f(0.11,0.064,0.012)*max(-n.y,0.);
  let warmth=vec3f(1.,0.84,0.52);
  let sheen=spec*pow(max(0.,dot(n,half_v)),gloss);
- var lit=base*occ*(bounce+warmth*sunlight*(0.67*facing+0.62*backlit+thin));
+ var lit=base*occ*(bounce+warmth*sunlight*(0.78*facing+0.72*backlit+thin));
  lit+=warmth*(sunlight*sheen+0.064*backlit);
  if(kind==8u){
     let edge=pow(1.-saturate(dot(n,view)),2.65);
-    lit=base*(vec3f(0.97,0.94,0.93)+0.13*n.y+sunlight*facing*warmth*0.33)*occ;
+    lit=base*(vec3f(0.9,0.87,0.86)+0.14*n.y+sunlight*facing*warmth*0.38)*occ;
     lit+=warmth*edge*(0.14+0.33*facing)+sheen*sunlight;
  }
- if(kind==2u || (foliage && kind!=4u && kind!=5u)){
+ if(kind==2u || kind==15u || (foliage && kind!=4u && kind!=5u)){
     lit+=warmth*max(0.,o.p.y-1.6)*0.056*sunlight;
  }
+ // The glass and gills shed warm light onto adjacent surfaces.
+ var lamp_light=0.;
+ for(var i=0u;i<6u;i++){
+    let lamp=c.lamps[i];
+    let to_lamp=lamp.xyz-o.p;
+    let dist2=dot(to_lamp,to_lamp);
+    if(dist2<lamp.w*lamp.w){
+        let delta=to_lamp*inverseSqrt(max(0.0001,dist2));
+        let falloff=1.-sqrt(dist2)/lamp.w;
+        let diffuse=saturate(0.31+dot(n,delta)*0.69);
+        lamp_light+=falloff*falloff*(0.15+1.23*diffuse);
+    }
+ }
+ lit+=vec3f(1.,0.59,0.17)*lamp_light*(0.21+0.83*base);
  let beam=pow(max(0.,dot(ray/r,sun)),10.);
  lit=mix(lit,base*1.22,saturate(emission));
  lit+=warmth*(beam*0.15+emission*emission*0.11);
+ // Forward scattering is strongest in sunlit gaps between the hedges.
+ if(textureDimensions(shadow_map).x>1024u && r>1.){
+    let gap=ray/6.;
+    var p=c.eye.xyz+gap*(0.5+0.26*(hash(o.clip.xy)-0.5));
+    var shaft=0.;
+    for(var i=0;i<6;i++){
+        let lp=c.light*vec4f(p,1.);
+        let uv=lp.xy*vec2f(0.5,-0.5)+0.5;
+        shaft+=textureSampleCompareLevel(shadow_map,shadows,uv,lp.z);
+        p+=gap;
+    }
+    lit+=warmth*(0.002+0.019*beam)*shaft*smoothstep(1.,9.,r);
+ }
+
  let mist=smoothstep(0.07,1.,r/c.sun.w);
  lit=mix(lit,c.haze.rgb,mist);
  lit=mix(lit,vec3f(1.,0.88,0.54),0.16*c.sky.w);

@@ -8,6 +8,11 @@ struct V{
 @vertex fn vert(@location(0) xy:vec2f,@location(1) uv:vec2f,@location(2) rgba:vec4f,@location(3) shape:vec4f)->V{
  return V(vec4f(xy,0.,1.),uv,rgba,shape);
 }
+fn halo(uv:vec2f,delta:vec2f)->vec3f{
+ let tap=textureSampleLevel(background,bilinear,uv+delta,0.).rgb;
+ let amount=smoothstep(0.73,0.99,dot(tap,vec3f(0.52,0.4,0.08)));
+ return tap*amount;
+}
 @fragment fn color(v:V)->@location(0) vec4f{
  var rgb=v.rgba.rgb;
  var a=v.rgba.w;
@@ -23,6 +28,14 @@ struct V{
  if(radius > -2.5){
  let shade=1.-smoothstep(0.12,0.59,st.x);
  rgb=mix(rgb,vec3f(0.019,0.107,0.071),0.83*shade);
+ }else{
+ let step=vec2f(v.shape.y/v.shape.x,1.)*0.004;
+ var bloom=vec3f(0.);
+ for(var i=0;i<8;i++){
+    let angle=f32(i)*2.399963;
+    bloom+=halo(v.uv,step*vec2f(cos(angle),sin(angle))*(0.42+0.32*f32(i)));
+ }
+ rgb+=vec3f(1.,0.89,0.68)*bloom*0.022;
  }
  }else if(radius<0.){a*=mask;}
  else{a*=1.-smoothstep(-0.65,0.65,distance);}

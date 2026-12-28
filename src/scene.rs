@@ -18,6 +18,7 @@ pub struct Scene {
     pub fov: f32,
     pub near: f32,
     pub sun: [f32; 3],
+    pub lights: BTreeMap<String, [f32; 4]>,
     pub sky: [[f32; 3]; 4],
     pub haze: [[f32; 3]; 4],
     pub profiles: [Quality; 3],
@@ -77,6 +78,7 @@ pub struct Camera {
     pub haze: [f32; 4],
     pub dirt: [f32; 4],
     pub blade: [f32; 4],
+    pub lamps: [[f32; 4]; 6],
 }
 #[derive(Default)]
 pub struct Frame {
@@ -117,7 +119,12 @@ impl Frame {
 }
 impl Scene {
     pub fn check_models(&self, names: &[String]) -> Result<(), String> {
-        for id in self.animations.iter().chain(self.aura.keys()) {
+        for id in self
+            .animations
+            .iter()
+            .chain(self.aura.keys())
+            .chain(self.lights.keys())
+        {
             if !names.contains(id) {
                 return Err(format!("scene.json: Modell {id} fehlt im Katalog"));
             }
@@ -140,6 +147,7 @@ impl Scene {
                 .any(|q| !matches!(q.samples, 1 | 4) || q.shadow == 0)
             || !(30.0..130.).contains(&s.fov)
             || s.sun[1] <= 0.
+            || s.lights.values().any(|light| light[3] <= 0.)
             || s.profiles.iter().any(|q| {
                 q.range < 2 || q.scale <= 0. || q.samples == 0 || q.fps == 0 || q.light_span <= 0.
             })
@@ -185,6 +193,7 @@ impl Scene {
                 .extend(if biome == 3 { 1. } else { 0. })
                 .to_array(),
             dirt: Vec3::from(self.dirt).extend(self.cell).to_array(),
+            lamps: Default::default(),
             blade: Vec3::from(self.blade).extend(self.clipping).to_array(),
         };
         let open = |x, z| matches!(g.tile(x, z), Tile::Path | Tile::Cut);
@@ -229,7 +238,7 @@ impl Scene {
                     continue;
                 }
                 if tile == Tile::Wall {
-                    if b == 3 && r() < 0.42 {
+                    if b == 3 && r() < 0.68 {
                         f.put("giant_cap", pos, 0.91 + r() * 0.43, r() * TAU, tint, b);
                     } else if r() < self.tree_chance {
                         self.planting
@@ -413,7 +422,29 @@ impl Scene {
                 )
             }
         }
+        self.illuminate(&mut f, eye);
         f
+    }
+
+    fn illuminate(&self, f: &mut Frame, eye: Vec3) {
+        let mut sources = Vec::new();
+        for (name, &[x, y, z, reach]) in &self.lights {
+            for i in f.groups.get(name).into_iter().flatten() {
+                let [c, s] = i.rotation;
+                let origin =
+                    Vec3::from(i.point) + Vec3::new(x * c - z * s, y, z * c + x * s) * i.scale;
+                sources.push((origin.distance_squared(eye), origin, reach * i.scale));
+            }
+        }
+        sources.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        for (slot, &(_, at, radius)) in f.camera.lamps.iter_mut().zip(&sources) {
+            *slot = at.extend(radius).to_array();
+        }
+        for (_, at, radius) in sources {
+            // Let the glow clear the lamp glass while keeping the depth test against hedges.
+            let surface = at + (eye - at).normalize_or_zero() * (radius * 0.12);
+            f.put("spangle", surface, radius * 0.78, 0., 0.42, 0);
+        }
     }
 }
 #[cfg(test)]
@@ -595,5 +626,45 @@ fn all_seasons_have_a_blue_summer_sky_and_warm_light() {
     let scene = Scene::parse(include_bytes!("../assets/scene.json")).unwrap();
     for [red, green, blue] in scene.sky {
         assert!(blue > green && green > red && blue > 0.8);
+    }
+}
+
+#[test]
+fn lamps_follow_scaled_and_rotated_geometry_and_prioritize_nearby_light() {
+    let s = Scene::parse(include_bytes!("../assets/scene.json")).unwrap();
+    let mut f = Frame::default();
+    let scale = s.cell / s.eye;
+    let eye = Vec3::Y * s.eye;
+    let mut last = Vec3::ZERO;
+    for k in (1..=12).rev() {
+        last = eye + Vec3::X * (k as f32 * s.cell);
+        f.put("garden_lamp", last, scale, FRAC_PI_2, 1., 0);
+    }
+    s.illuminate(&mut f, eye);
+    let [x, y, z, reach] = s.lights["garden_lamp"];
+    let lit = Vec3::from_slice(&f.camera.lamps[0]);
+    assert!(lit.abs_diff_eq(last + Vec3::new(-z, y, x) * scale, 0.0001));
+    assert_eq!(f.camera.lamps[0][3], reach * scale);
+    assert!(
+        f.camera
+            .lamps
+            .windows(2)
+            .all(|pair| pair[0][0] < pair[1][0])
+    );
+}
+#[test]
+fn honeycaps_grow_in_the_verge_and_light_the_garden() {
+    let s = Scene::parse(include_bytes!("../assets/scene.json")).unwrap();
+    let c = garden::Config::parse(include_bytes!("../assets/world.json")).unwrap();
+    let g = Game::new(&c, 1, 26).unwrap();
+    for p in 0..3 {
+        let f = s.frame(&g, 1., p, 0., 0.);
+        assert!(f.groups.contains_key("honeycaps"));
+        for cap in &f.groups["honeycaps"] {
+            let at = Vec3::from(cap.point) / s.cell;
+            let gap = (at - at.round()).abs().max_element();
+            assert!(gap >= s.border * 0.6 && gap < 0.5);
+        }
+        assert!(f.camera.lamps[0][3] > 0.);
     }
 }

@@ -125,7 +125,9 @@ fn points(mesh: &topiary::Mesh, name: &str) -> Vec<Point> {
                     "pebble" | "mossrock" => 9.,
                     "tree" | "oak" | "willow" | "mill" | "rose_arch" | "weak" | "cut"
                     | "fountain" => 12.,
-                    "giant_cap" | "mushroom" | "garden_lamp" => 13.,
+                    "giant_cap" | "mushroom" | "garden_lamp" | "honeycaps" => 13.,
+                    "briar" | "lacecap" | "petals" | "daisies" => 14.,
+                    "laurel" => 15.,
                     _ => 0.,
                 },
             ],
@@ -756,7 +758,19 @@ impl Renderer {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(102);
-            s.game = Some(Game::new(&s.config, 1, seed)?);
+            let mut game = Game::new(&s.config, 1, seed)?;
+            let setting = |key| {
+                std::env::var(key)
+                    .ok()
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or_default()
+            };
+            for _ in 0..(setting("GARTEN_STEPS") as u32).min(600) {
+                game.step(1. / 60., 1., 0.);
+            }
+            game.yaw += setting("GARTEN_TURN").to_radians();
+            game.pitch += setting("GARTEN_TILT").to_radians();
+            s.game = Some(game);
             s.page = Page::Play;
         }
         r.render(&out.create_view(&Default::default()), &s, None, false)?;
@@ -958,4 +972,28 @@ fn foliage(s: &crate::scene::planting::Spray) -> (Vec<Point>, Vec<u32>) {
         }
     }
     (vertices, indices)
+}
+#[test]
+fn sculpted_flowers_leaves_and_glowing_caps_have_their_own_materials() {
+    let library = topiary::Library::load(|path| {
+        std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("assets")
+                .join(path),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .unwrap();
+    for (name, kind) in [
+        ("briar", 14.),
+        ("lacecap", 14.),
+        ("laurel", 15.),
+        ("honeycaps", 13.),
+    ] {
+        let mesh = library.mesh(name, 0.).unwrap();
+        assert!(
+            points(&mesh, name).iter().all(|p| p.surface[2] == kind),
+            "{name}"
+        );
+    }
 }
