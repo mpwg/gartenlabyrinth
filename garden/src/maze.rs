@@ -30,6 +30,19 @@ fn room(fraction: f32, count: usize) -> usize {
 }
 
 impl Game {
+    /// The entrance stays in the same room across saves and transformations.
+    pub fn start(&self) -> [f32; 2] {
+        let size = self.config.sizes[self.size];
+        [
+            room(self.config.start.u, size.columns) as f32,
+            room(self.config.start.v, size.rows) as f32,
+        ]
+    }
+
+    pub fn hint_elapsed(&self) -> Option<f32> {
+        (self.hint_time > 0.).then(|| self.config.hint_seconds - self.hint_time)
+    }
+
     pub fn new(config: &Config, size: usize, seed: u64) -> Result<Self, String> {
         let s = *config
             .sizes
@@ -52,6 +65,7 @@ impl Game {
             key: false,
             won: false,
             changes: 0,
+            bloom: Default::default(),
             elapsed: 0.,
             config: config.clone(),
             rng: seed,
@@ -172,6 +186,7 @@ impl Game {
     }
 
     pub(super) fn transform(&mut self) {
+        self.bloom.origin = [self.x, self.z];
         self.changes = self.changes.saturating_add(1);
         self.routes.clear();
         self.carve();
@@ -205,6 +220,16 @@ impl Game {
                 >= minimum
             {
                 break;
+            }
+        }
+        self.bloom.links.clear();
+        if self.changes > 0 {
+            for (i, (a, b)) in old.iter().zip(&self.tiles).enumerate() {
+                if a.walkable() != b.walkable() {
+                    self.bloom
+                        .links
+                        .push([(i % self.width) as i32, (i / self.width) as i32]);
+                }
             }
         }
     }

@@ -43,6 +43,9 @@ pub struct Game {
     pub key: bool,
     pub won: bool,
     pub changes: u32,
+    /// Origin and changed links for the current bloom, never part of a save.
+    #[serde(skip)]
+    pub bloom: Bloom,
     pub elapsed: f32,
     config: Config,
     rng: u64,
@@ -54,6 +57,12 @@ pub struct Game {
     hiding_place: String,
     #[serde(skip)]
     routes: Vec<usize>,
+}
+
+#[derive(Clone, Default)]
+pub struct Bloom {
+    pub origin: [f32; 2],
+    pub links: Vec<[i32; 2]>,
 }
 
 mod animals;

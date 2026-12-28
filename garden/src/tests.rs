@@ -41,6 +41,27 @@ fn game(seed: u64, size: usize) -> Game {
     Game::new(&Config::parse(WORLD).unwrap(), size, seed).unwrap()
 }
 
+#[test]
+fn bloom_tracks_only_changed_walkable_links_without_persisting_effects() {
+    let mut g = game(13, 1);
+    let entrance = [g.x, g.z];
+    assert_eq!(g.start(), entrance);
+    assert_eq!(g.hint_elapsed(), None);
+    use_item(&mut g, "bell");
+    assert_eq!(g.hint_elapsed(), Some(0.));
+    for _ in 0..2 {
+        let before = g.clone();
+        use_item(&mut g, "mushroom");
+        assert_eq!(g.start(), entrance);
+        assert_eq!(g.bloom.origin, [g.x, g.z]);
+        assert!(!g.bloom.links.is_empty());
+        for &[x, z] in &g.bloom.links {
+            assert_ne!(before.tile(x, z).walkable(), g.tile(x, z).walkable());
+        }
+        assert!(serde_json::to_value(&g).unwrap().get("bloom").is_none());
+    }
+}
+
 fn find(g: &Game, kind: &str) -> Item {
     g.items
         .iter()
