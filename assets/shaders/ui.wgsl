@@ -17,7 +17,8 @@ fn halo(uv:vec2f,delta:vec2f)->vec3f{
 // sample keeps distant colour from bleeding onto the silhouettes of guides.
 fn lens(uv:vec2f,delta:vec2f,center:vec4f)->vec3f{
  let far=smoothstep(0.43,0.69,center.a);
- let near=1.-smoothstep(0.04,0.29,center.a);
+ // Keep a guide's muzzle and hair tips in focus at arm's length.
+ let near=1.-smoothstep(0.022,0.155,center.a);
  let radius=1.95*far+2.7*near;
  var average=center.rgb;
  var weight=1.;
