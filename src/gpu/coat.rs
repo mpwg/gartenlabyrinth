@@ -115,6 +115,14 @@ impl Coat {
         }
     }
 
+    #[cfg(all(test, target_os = "macos"))]
+    pub fn strands(&self) -> usize {
+        self.batches
+            .iter()
+            .map(|(range, count)| range.len() * (*count as usize / SHAFT.len()))
+            .sum()
+    }
+
     pub fn draw(&mut self, ctx: &Context, pass: &mut RenderPass) {
         if self.guides.is_empty() {
             return;

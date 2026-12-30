@@ -827,6 +827,10 @@ impl Renderer {
         }
         let mut overlay = self.ui.atlas.paint(s, [w, h], mouse, touch);
         let play = s.game.is_some();
+        #[cfg(all(test, target_os = "macos"))]
+        if play && std::env::var_os("GARTEN_HIDE_HUD").is_some() {
+            overlay.vertices.clear();
+        }
         overlay
             .vertices
             .splice(0..0, self.ui.background(size, play));
@@ -1125,7 +1129,12 @@ mod tests {
     #[ignore = "requires a Metal graphics device"]
     fn menu_and_game_render_distinct_pixels() {
         let l = crate::controls::Layout::parse(include_bytes!("../assets/ui/layout.json")).unwrap();
-        let [w, h] = l.design.map(|n| n as u32);
+        let scale = if std::env::var_os("GARTEN_RETINA").is_some() {
+            2
+        } else {
+            1
+        };
+        let [w, h] = l.design.map(|n| n as u32 * scale);
         let mut previous = Vec::new();
         for menu in [true, false] {
             let result = Renderer::render_test(w, h, menu);
@@ -1446,17 +1455,6 @@ fn metal_startup_and_reflected_pixels() -> Result<(), String> {
         None,
     );
     let primary = r.read_frame(&out, &session)?;
-    // Freeze the game, change just the additional hair geometry and
-    // verify it reaches the actual Metal image. Leave ray queries on.
-    r.coat.disabled = true;
-    let bare = r.read_frame(&out, &session)?;
-    r.coat.disabled = false;
-    let fibres = primary
-        .chunks_exact(4)
-        .zip(bare.chunks_exact(4))
-        .filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 3))
-        .count();
-    assert!(fibres > 200, "only {fibres} pixels affected by the coat");
     if r.reflections.take().is_some() {
         let fallback = r.read_frame(&out, &session)?;
         let count = (309..400)
@@ -1467,6 +1465,41 @@ fn metal_startup_and_reflected_pixels() -> Result<(), String> {
             count > 200,
             "only {count} changed pixels in the fox reflection"
         );
+    }
+    // Freeze the game and change only the fine hair geometry. Check
+    // each coat on Metal, with a bare-skinned frog as negative control.
+    for (name, seed) in [
+        ("rabbit", 7),
+        ("squirrel", 0),
+        ("stag", 19),
+        ("fox", 1),
+        ("bird", 6),
+        ("frog", 25),
+    ] {
+        let mut game = Game::new(&session.config, 1, seed)?;
+        for _ in 0..21 {
+            game.step(1. / 60., 1., 0.);
+        }
+        game.pitch -= 18_f32.to_radians();
+        session.game = Some(game);
+        let full = r.read_frame(&out, &session)?;
+        let strands = r.coat.strands();
+        r.coat.disabled = true;
+        let bare = r.read_frame(&out, &session)?;
+        r.coat.disabled = false;
+        let pixels = full
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(bare.as_chunks::<4>().0)
+            .filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 3))
+            .count();
+        println!("{name}: {strands} extra strands, {pixels} changed pixels");
+        match name {
+            "frog" => assert_eq!((strands, pixels), (0, 0)),
+            "bird" => assert!(strands > 0 && pixels > 10),
+            _ => assert!(strands > 1000 && pixels > 200, "{name} coat missing"),
+        }
     }
     Ok(())
 }
