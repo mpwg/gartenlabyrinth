@@ -10,6 +10,7 @@ use topiary::Library;
 use wgpu::{util::DeviceExt, *};
 use winit::window::Window;
 mod budget;
+mod coat;
 mod fauna;
 mod occlusion;
 mod pipeline;
@@ -394,6 +395,7 @@ struct Renderer {
     casts: Pass,
     sky: Pass,
     garden: Pass,
+    coat: coat::Coat,
     reflections: Option<reflection::Reflections>,
     light_fx: Pass,
     targets: Targets,
@@ -499,8 +501,9 @@ impl Renderer {
             String::from_utf8(read("shaders/garden.wgsl")?).map_err(|e| e.to_string())?;
         source
             .push_str(&String::from_utf8(read("shaders/fauna.wgsl")?).map_err(|e| e.to_string())?);
-        validate("garden.wgsl + fauna.wgsl", &source, false)?;
-        let [cast, cloud, lit, effects] =
+        source.push_str(&String::from_utf8(read("shaders/coat.wgsl")?).map_err(|e| e.to_string())?);
+        validate("garden.wgsl + fauna.wgsl + coat.wgsl", &source, false)?;
+        let [cast, cloud, lit, effects, fibres] =
             checked(d, || scene_pipelines(d, q.samples, source.clone()))?;
         let single = |pipeline| Pass {
             group: bindings(d, &pipeline, &[camera.as_entire_binding()]),
@@ -551,6 +554,13 @@ impl Renderer {
             group: bindings(d, &lit, &materials),
             pipeline: lit,
         };
+        let coat = coat::Coat::new(
+            d,
+            Pass {
+                group: bindings(d, &fibres, &materials),
+                pipeline: fibres,
+            },
+        );
         let mut reflections = None;
         if d.features().contains(Features::EXPERIMENTAL_RAY_QUERY) && q.samples > 1 {
             let build_water = || -> Result<_, String> {
@@ -591,6 +601,7 @@ impl Renderer {
             light_fx,
             sky,
             garden,
+            coat,
             reflections,
             targets,
             instances: Stream::default(),
@@ -612,6 +623,7 @@ impl Renderer {
             .as_mut()
             .is_some_and(|rt| rt.prepare(ctx, encoder, &frame, &self.library));
         self.detail = frame.detail;
+        self.coat.clear();
         for (name, group) in frame.groups {
             if let Some(poses) = frame.poses.get(&name) {
                 // Both passes share the exact same mesh and per-animal stride.
@@ -636,6 +648,16 @@ impl Renderer {
                         &self.geometry[&key].accessibility,
                         pixels,
                     );
+                    if frame.camera.visible(instance.point, 1.6 * instance.scale) {
+                        self.coat.gather(
+                            &verts,
+                            &self.geometry[&key].accessibility,
+                            instance,
+                            glam::Vec3::from_slice(&frame.camera.eye),
+                            coat::coverage(level, pixels, self.detail.pressure, self.profile),
+                            pose.coat_lag(),
+                        );
+                    }
                     records.push(instance);
                     batches.push((key, start..start + 1, base, start + 1));
                 }
@@ -756,6 +778,7 @@ impl Renderer {
                         }
                     }
                 }
+                self.coat.draw(ctx, &mut pass);
                 self.sky.set(&mut pass);
                 pass.draw(0..3, 0..1);
                 self.light_fx.set(&mut pass);
@@ -1423,6 +1446,17 @@ fn metal_startup_and_reflected_pixels() -> Result<(), String> {
         None,
     );
     let primary = r.read_frame(&out, &session)?;
+    // Freeze the game, change just the additional hair geometry and
+    // verify it reaches the actual Metal image. Leave ray queries on.
+    r.coat.disabled = true;
+    let bare = r.read_frame(&out, &session)?;
+    r.coat.disabled = false;
+    let fibres = primary
+        .chunks_exact(4)
+        .zip(bare.chunks_exact(4))
+        .filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 3))
+        .count();
+    assert!(fibres > 200, "only {fibres} pixels affected by the coat");
     if r.reflections.take().is_some() {
         let fallback = r.read_frame(&out, &session)?;
         let count = (309..400)

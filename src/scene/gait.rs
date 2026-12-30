@@ -119,6 +119,16 @@ impl Pose {
         pose
     }
 
+    // Signed vertical inertia. Long hairs trail the rising body and
+    // overshoot on the way down. Root positions already follow the joints.
+    pub(crate) fn coat_lag(&self) -> f32 {
+        if self.gait == Gait::Trot {
+            0.35 * (self.travel.progress * self.cycles * 2. * TAU).sin()
+        } else {
+            (2. * self.air - 1.) * self.arc * 2.5
+        }
+    }
+
     pub(super) fn hear_bell(&mut self, time: f32, distance: f32) {
         if self.fox {
             let strength = smooth((2.3 - distance) / 1.4);

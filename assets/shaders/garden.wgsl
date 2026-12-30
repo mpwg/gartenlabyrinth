@@ -17,9 +17,11 @@ struct In {
  @location(0) p:vec3f, @location(1) n:vec3f, @location(2) paint:vec4f,
  @location(3) origin:vec4f, @location(4) turn:vec4f, @location(5) surface:vec3f
 }
+// Subpixel hairs need interpolation inside covered samples, even when
+// the pixel centre falls well outside a narrow triangle.
 struct Out {
- @builtin(position) clip:vec4f, @location(0) p:vec3f, @location(1) n:vec3f,
- @location(2) tint:vec4f, @location(3) uv:vec2f, @location(4) local:vec3f,
+ @builtin(position) clip:vec4f, @location(0) @interpolate(perspective,centroid) p:vec3f, @location(1) @interpolate(perspective,centroid) n:vec3f,
+ @location(2) @interpolate(perspective,centroid) tint:vec4f, @location(3) @interpolate(perspective,centroid) uv:vec2f, @location(4) @interpolate(perspective,centroid) local:vec3f,
  @location(5) @interpolate(flat) kind:u32, @location(6) @interpolate(flat) zone:u32
 }
 fn spin(p:vec3f,cs:vec2f)->vec3f{
@@ -393,6 +395,14 @@ fn mirror_sample(p:vec3f,d:vec3f,sky:vec3f,range:f32)->vec3f{
  }
  if(kind>=32u && kind<=47u){
     lit=animal_light(kind,o.uv,o.tint.rgb,n,view,sun,sunlight,abs(dx)+abs(dy));
+ }
+ if(kind==48u){
+    // Cylindrical highlights travel along the curved shaft, independently
+    // of the camera-facing ribbon used for antialiased pixel coverage.
+    let along=dot(normalize(o.local),half_v);
+    let gloss_band=pow(saturate(1.-along*along),16.);
+    lit=animal_light(44u,o.uv,o.tint.rgb,n,view,sun,sunlight,abs(dx)+abs(dy));
+    lit+=warmth*gloss_band*sunlight*(0.022+0.065*o.uv.y);
  }
  if(c.wave.w>0.){
     let delta=length(o.p.xz-c.wave.xy)+o.p.y*0.6-c.wave.z;

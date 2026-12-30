@@ -90,7 +90,7 @@ pub(super) fn ui_pipeline(d: &Device, output: TextureFormat, source: String) -> 
     }
     .build(d)
 }
-pub(super) fn scene_pipelines(d: &Device, samples: u32, source: String) -> [RenderPipeline; 4] {
+pub(super) fn scene_pipelines(d: &Device, samples: u32, source: String) -> [RenderPipeline; 5] {
     let module = &shader(d, source);
     let buffers = &world_buffers();
     let lit = Program {
@@ -126,6 +126,12 @@ pub(super) fn scene_pipelines(d: &Device, samples: u32, source: String) -> [Rend
             ..lit
         }
         .build(d),
+        Program {
+            vertex: "strands",
+            buffers: &[Some(coat::Guide::layout())],
+            ..lit
+        }
+        .build(d),
     ]
 }
 #[test]
@@ -135,7 +141,9 @@ fn validate_shaders_without_graphics_device() {
         concat!(
             include_str!("../../assets/shaders/garden.wgsl"),
             "\n",
-            include_str!("../../assets/shaders/fauna.wgsl")
+            include_str!("../../assets/shaders/fauna.wgsl"),
+            "\n",
+            include_str!("../../assets/shaders/coat.wgsl")
         ),
         include_str!("../../assets/shaders/ui.wgsl"),
     ] {
@@ -152,7 +160,9 @@ fn plant_and_gravel_maps_are_bound_in_the_garden_shader() {
     let module = naga::front::wgsl::parse_str(concat!(
         include_str!("../../assets/shaders/garden.wgsl"),
         "\n",
-        include_str!("../../assets/shaders/fauna.wgsl")
+        include_str!("../../assets/shaders/fauna.wgsl"),
+        "\n",
+        include_str!("../../assets/shaders/coat.wgsl")
     ))
     .unwrap();
     for name in ["boxwood", "gravel", "botany", "canopy"] {
@@ -236,7 +246,9 @@ fn validate_water_ray_queries() {
         concat!(
             include_str!("../../assets/shaders/garden.wgsl"),
             "\n",
-            include_str!("../../assets/shaders/fauna.wgsl")
+            include_str!("../../assets/shaders/fauna.wgsl"),
+            "\n",
+            include_str!("../../assets/shaders/coat.wgsl")
         ),
         include_str!("../../assets/shaders/reflection.wgsl"),
     );
