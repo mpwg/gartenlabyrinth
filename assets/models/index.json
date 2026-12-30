@@ -1,7 +1,7 @@
 {
   "license":"AGPL-3.0-or-later",
   "version":1,"units":"m","seed":42508892,
-  "scenes":["garden.json","animals.json","tools.json","landmarks.json","paradise.json","cottages.json","butterflies.json","starlight.json","dragon.json","heartwood.json","bower.json"],
+  "scenes":["garden.json","animals.json","woodland.json","stag.json","pond.json","tools.json","landmarks.json","paradise.json","cottages.json","butterflies.json","starlight.json","dragon.json","heartwood.json","bower.json"],
   "paints":{
     "damselfly":["d6ef8d","64d587","1dc6aa","0c9d9a","158897","1f6592","65f8ef"],
     "jadeCheek":["fff3b7","c7fa9a","6ed49d","2cceaf","1aab9a","1d7994","56ceda"],
