@@ -22,8 +22,16 @@ impl Profile {
             return (self.sides, rows);
         }
         let level = frame.lod as usize;
+        // A catchlight or pupil can occupy tens of pixels at arm's length.
+        // Preserve the round outline of the small concentric shells.
+        if level == 0 && matches!(frame.finish, Finish::Eye | Finish::Iris | Finish::Nose) {
+            return (self.sides.min(22), rows.min(13));
+        }
         let size = frame.base.x_axis.length().max(frame.base.z_axis.length());
-        let (sides, rings) = if size < 0.033 {
+        let (sides, rings) = if size < 0.033 && matches!(frame.finish, Finish::Fur | Finish::Fleece)
+        {
+            ([10, 5, 4, 3], [6, 3, 2, 1])
+        } else if size < 0.033 {
             ([7, 5, 4, 3], [4, 3, 2, 1])
         } else if size < 0.082 {
             ([12, 8, 5, 4], [8, 6, 4, 2])

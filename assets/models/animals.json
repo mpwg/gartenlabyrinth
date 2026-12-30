@@ -2,9 +2,9 @@
   "license":"AGPL-3.0-or-later",
   "parts":{
     "eye":[
-      {"use":"oval","at":[0,0,0.081],"size":[1.14,1.057,0.51],"paint":"faunaVelvet"},
+      {"use":"faunaOrb","at":[0,0,0.081],"size":[1.14,1.057,0.51],"paint":"faunaVelvet"},
       {"use":"faunaOrb","at":[0,-0.036,-0.1],"size":[1,0.986,0.57],"paint":"faunaHoney","glow":0.12,"surface":"iris"},
-      {"use":"oval","at":[0,0.065,-0.352],"size":[0.704,0.728,0.358],"paint":"faunaGloss"},
+      {"use":"faunaOrb","at":[0,0.065,-0.352],"size":[0.704,0.728,0.358],"paint":"faunaGloss"},
       {"use":"oval","at":[0.219,0.405,-0.695],"size":[0.233,0.239,0.086],"turn":[23,-15,0],"paint":"white","glow":0.98},
       {"use":"puff","at":[-0.39,-0.289,-0.615],"size":[0.104,0.097,0.046],"turn":[-14,24,0],"paint":"nectar","glow":0.75,"through":1}
     ],

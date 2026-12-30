@@ -21,7 +21,7 @@
     let width=axis.w;
     let growth=smoothstep(0.,1.,pigment.w-hair);
     let jitter=across*(a-0.5)+forward*(b-0.5);
-    let start=root.xyz+jitter*min(width*3.1,len*0.68)-n*width*0.19;
+    let start=root.xyz+jitter*min(width*5.3,len*1.35)-n*width*0.25;
 
     // Short, springy undercoat mixed with longer guard hairs. The roots
     // emerge upright and curve into the direction of the comb at the tip.
@@ -29,7 +29,7 @@
     let gust=sin(dot(root.xyz,vec3f(2.4,4.,1.1))+3.7*c.eye.w);
     let drift=vec3f(0.073*gust,0.19*skin.w-0.064,0.034*gust)*smoothstep(0.006,0.042,len);
     let arch=n*(0.39+0.28*b)+across*(0.16*d-0.08);
-    let direction=axis.xyz+len*(n*(0.035+0.19*a)+jitter*0.32);
+    let direction=axis.xyz+len*(n*(0.035+0.19*a)+jitter*0.22);
     let point=start+reach*t*(direction+len*(arch*(1.-t)+drift*t));
     let tangent=normalize(direction+len*(arch*(1.-2.*t)+drift*2.*t));
     let edge=cross(tangent,c.eye.xyz-point);
@@ -40,7 +40,7 @@
     o.n=normalize(n+across*(0.27*a-0.13)+forward*0.09*t);
     o.uv=vec2f(side,t);
     o.local=tangent;
-    o.tint=vec4f(pigment.rgb*(0.78+0.23*b+0.29*t),0.);
+    o.tint=vec4f(pigment.rgb*(0.88+0.19*b+0.19*t),0.);
     o.kind=48u;
     o.zone=0u;
     return o;

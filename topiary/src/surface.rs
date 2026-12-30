@@ -148,7 +148,7 @@ impl Groom {
                 continue;
             }
             // A paw's support plane must stay identical at every resolution.
-            if root.y.min(end.y) < 0.035 {
+            if root.y.min(end.y) < (self.length * 0.86).clamp(0.01, 0.035) {
                 continue;
             }
             let start = mesh.vertices.len() as u32;
